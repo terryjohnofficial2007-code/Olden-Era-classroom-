@@ -213,6 +213,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
     localVideoTrack: camOn ? filteredVideoTrack : null,
     screenVideoTrack,
     openDmPeerId: drawerTab === 'chat' ? activeDmPeerId : null,
+    isRoomChatOpen: drawerTab === 'chat' && activeDmPeerId === null,
     verificationToken,
     onVerificationExpired,
     onForceMute: handleForceMute,
@@ -232,11 +233,20 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
     [session],
   );
 
+  const openRoomChat = useCallback(() => {
+    playMechanicalClick('on');
+    setActiveDmPeerId(null);
+    session.dismissChatNotice();
+    setDrawerTab('chat');
+  }, [session]);
+
   useEffect(() => {
     if (drawerTab === 'chat' && activeDmPeerId) {
       session.markDmRead(activeDmPeerId);
+    } else if (drawerTab === 'chat' && activeDmPeerId === null) {
+      session.dismissChatNotice();
     }
-  }, [drawerTab, activeDmPeerId, session.markDmRead]);
+  }, [drawerTab, activeDmPeerId, session.markDmRead, session.dismissChatNotice]);
 
   const latestChalkRef = useRef({
     pages: session.chalkPages,
@@ -861,19 +871,46 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
             </div>
           )}
 
-          {session.incomingDmNotice && (
-            <button
-              type="button"
-              onClick={() => openDirectMessage(session.incomingDmNotice!.partnerId)}
-              className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl bg-[#23201B]/95 border border-[#E8AE58]/70 text-[#F4EFE6] text-xs font-medium shadow-xl inline-flex items-center gap-2 hover:bg-[#2E2A23] cursor-pointer"
-            >
-              <Lock className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" />
-              <span>
-                Private message from{' '}
-                <strong className="text-[#E8AE58]">{session.incomingDmNotice.senderName}</strong>
-              </span>
-              <span className="text-[#E8AE58] underline">Reply</span>
-            </button>
+          {(session.incomingDmNotice || session.incomingChatNotice) && (
+            <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 w-[calc(100%-2rem)] max-w-md">
+              {session.incomingDmNotice && (
+                <button
+                  type="button"
+                  onClick={() => openDirectMessage(session.incomingDmNotice!.partnerId)}
+                  className="w-full px-4 py-2 rounded-xl bg-[#23201B]/95 border border-[#E8AE58]/70 text-[#F4EFE6] text-xs font-medium shadow-xl inline-flex items-center justify-between gap-2 hover:bg-[#2E2A23] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Lock className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" />
+                    <span className="truncate">
+                      <strong className="text-[#E8AE58]">
+                        {session.incomingDmNotice.senderName}
+                      </strong>{' '}
+                      (private): {session.incomingDmNotice.text}
+                    </span>
+                  </span>
+                  <span className="text-[#E8AE58] underline shrink-0">Reply</span>
+                </button>
+              )}
+
+              {session.incomingChatNotice && (
+                <button
+                  type="button"
+                  onClick={openRoomChat}
+                  className="w-full px-4 py-2 rounded-xl bg-[#23201B]/95 border border-[#D4943A]/70 text-[#F4EFE6] text-xs font-medium shadow-xl inline-flex items-center justify-between gap-2 hover:bg-[#2E2A23] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <MessageSquare className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" />
+                    <span className="truncate">
+                      <strong className="text-[#E8AE58]">
+                        {session.incomingChatNotice.senderName}
+                      </strong>
+                      : {session.incomingChatNotice.text}
+                    </span>
+                  </span>
+                  <span className="text-[#E8AE58] underline shrink-0">Open</span>
+                </button>
+              )}
+            </div>
           )}
 
           {/* Floating Emoji Reactions */}
@@ -1141,13 +1178,13 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
             </div>
           )}
 
-          {/* Camera Filter Popover */}
+          {/* Camera & Beauty Filter Popover */}
           {showFilterPicker && (
-            <div className="absolute top-16 right-4 sm:right-8 z-30 w-64 bg-[#23201B] border border-[#D4943A]/35 rounded-2xl p-3 shadow-2xl space-y-2">
+            <div className="absolute top-16 right-4 sm:right-8 z-30 w-72 max-h-[65vh] overflow-y-auto lecture-scroll bg-[#23201B] border border-[#D4943A]/35 rounded-2xl p-3 shadow-2xl space-y-2">
               <div className="flex items-center justify-between text-xs font-semibold text-[#E8AE58] px-1">
                 <span className="inline-flex items-center gap-1.5">
                   <Film className="w-3.5 h-3.5" />
-                  <span>Vintage Camera Filter</span>
+                  <span>Camera &amp; Beauty Filters</span>
                 </span>
                 <button
                   type="button"
@@ -1165,23 +1202,29 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => handleSelectFilter(item.id)}
-                      className={`w-full px-3 py-2 rounded-xl text-left text-xs transition-colors flex items-center justify-between cursor-pointer ${
+                      className={`w-full px-3 py-2 rounded-xl text-left text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
                         active
                           ? 'bg-[#D4943A] text-[#141715] font-semibold'
                           : 'text-[#F4EFE6] hover:bg-[#1C211E]'
                       }`}
                     >
-                      <div>
+                      <div className="min-w-0">
                         <div>{item.label}</div>
                         <div
-                          className={`text-[10px] ${
+                          className={`text-[10px] truncate ${
                             active ? 'text-[#141715]/80' : 'text-[#B7B0A2]'
                           }`}
                         >
                           {item.description}
                         </div>
                       </div>
-                      <span className="font-mono text-[10px]">{item.year}</span>
+                      <span
+                        className={`font-mono text-[10px] shrink-0 ${
+                          !active && item.category === 'beauty' ? 'text-[#E8AE58]' : ''
+                        }`}
+                      >
+                        {item.year}
+                      </span>
                     </button>
                   );
                 })}
@@ -1447,11 +1490,12 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 }`}
               >
                 <Users className="w-4 h-4" />
-                {session.selfParticipant?.isHost && session.waitingGuests.length > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E8AE58] text-[#141715] text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {session.waitingGuests.length}
-                  </span>
-                )}
+                {(session.selfParticipant?.isHost || session.selfParticipant?.isCohost) &&
+                  session.waitingGuests.length > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E8AE58] text-[#141715] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                      {session.waitingGuests.length}
+                    </span>
+                  )}
               </button>
 
               {/* Leave Call */}
@@ -1475,6 +1519,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
             onClose={() => setDrawerTab('none')}
             selfId={session.selfId}
             isHost={Boolean(session.selfParticipant?.isHost)}
+            isCohost={Boolean(session.selfParticipant?.isCohost)}
             wsStatus={session.status}
             peerConnectionStates={session.peerConnectionStates}
             participants={session.participants}
@@ -1505,6 +1550,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
             onLowerAllHands={session.lowerAllHands}
             onMuteAll={session.muteAllParticipants}
             onSetParticipantMic={session.setParticipantMic}
+            onSetParticipantCohost={session.setParticipantCohost}
             onPinParticipant={session.pinParticipant}
             onToggleWaitingRoom={session.toggleWaitingRoom}
             onAdmitWaiting={session.admitWaitingGuest}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Crown, Film, Hand, MessageSquare, Mic, MicOff, Monitor, Pin, PinOff } from 'lucide-react';
+import { Crown, Film, Hand, MessageSquare, Mic, MicOff, Monitor, Pin, PinOff, Shield } from 'lucide-react';
 import { CAMERA_FILTERS, Participant } from '../types/classroom';
 
 interface VideoTileProps {
@@ -170,9 +170,11 @@ export const VideoTile: React.FC<VideoTileProps> = ({
 
       <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 z-10">
         <div className="flex items-center gap-1.5 min-w-0">
-          {participant.isHost && (
+          {participant.isHost ? (
             <Crown className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" aria-label="Host" />
-          )}
+          ) : participant.isCohost ? (
+            <Shield className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" aria-label="Co-Host" />
+          ) : null}
           <span
             className={`${
               compact ? 'text-xs' : 'text-sm'

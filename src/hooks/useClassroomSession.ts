@@ -29,12 +29,31 @@ import {
   unwrapRoomKeyFromPeer,
   wrapRoomKeyForPeer,
 } from '../utils/crypto';
-import { playDeskBell, playEntranceChime } from '../utils/sound';
+import { playDeskBell, playEntranceChime, playMessageChime } from '../utils/sound';
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
+
+const CLIENT_SESSION_KEY = 'olden_era_client_session_id';
+
+function getOrCreateClientSessionId(): string {
+  try {
+    const existing = window.sessionStorage.getItem(CLIENT_SESSION_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+    const created =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `ses-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    window.sessionStorage.setItem(CLIENT_SESSION_KEY, created);
+    return created;
+  } catch {
+    return `ses-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
 
 interface UseClassroomSessionOptions {
   roomCode: string;
@@ -46,6 +65,7 @@ interface UseClassroomSessionOptions {
   localVideoTrack: MediaStreamTrack | null;
   screenVideoTrack: MediaStreamTrack | null;
   openDmPeerId?: string | null;
+  isRoomChatOpen?: boolean;
   verificationToken: string;
   onVerificationExpired?: () => void;
   onForceMute?: () => void;
@@ -63,6 +83,7 @@ export function useClassroomSession({
   localVideoTrack,
   screenVideoTrack,
   openDmPeerId = null,
+  isRoomChatOpen = false,
   verificationToken,
   onVerificationExpired,
   onForceMute,
@@ -83,6 +104,13 @@ export function useClassroomSession({
   const [incomingDmNotice, setIncomingDmNotice] = useState<{
     partnerId: string;
     senderName: string;
+    text: string;
+  } | null>(null);
+  const [incomingChatNotice, setIncomingChatNotice] = useState<{
+    id: string;
+    senderName: string;
+    text: string;
+    scopeId: string;
   } | null>(null);
   const [chalkPages, setChalkPages] = useState<ChalkPage[]>([
     { id: 'page-1', title: 'Lesson Page 1', strokes: [] },
@@ -107,7 +135,10 @@ export function useClassroomSession({
   onVerificationExpiredRef.current = onVerificationExpired;
   const openDmPeerIdRef = useRef<string | null>(openDmPeerId);
   openDmPeerIdRef.current = openDmPeerId;
+  const isRoomChatOpenRef = useRef<boolean>(isRoomChatOpen);
+  isRoomChatOpenRef.current = isRoomChatOpen;
   const prevWaitingIdsRef = useRef<Set<string>>(new Set());
+  const clientSessionIdRef = useRef<string>(getOrCreateClientSessionId());
 
   const wsRef = useRef<WebSocket | null>(null);
   const intentionalLeaveRef = useRef(false);
@@ -601,6 +632,7 @@ export function useClassroomSession({
             filter: latestMedia.filter,
             publicKeyJwk,
             verificationToken,
+            clientSessionId: clientSessionIdRef.current,
           });
         };
 
@@ -668,7 +700,13 @@ export function useClassroomSession({
                 chat: msg.chatHistory,
               };
 
-              if (me?.isHost || msg.participants.length === 1) {
+              if (roomKeyRef.current) {
+                const fp = await computeSafetyFingerprint(roomKeyRef.current);
+                if (active) {
+                  setSafetyFingerprint(fp);
+                  await flushPendingEncryptedHistory(roomKeyRef.current);
+                }
+              } else if (msg.participants.length === 1) {
                 const freshKey = await generateRoomKey();
                 roomKeyRef.current = freshKey;
                 const fp = await computeSafetyFingerprint(freshKey);
@@ -676,6 +714,18 @@ export function useClassroomSession({
                   setSafetyFingerprint(fp);
                   await flushPendingEncryptedHistory(freshKey);
                 }
+              } else if (me?.isHost) {
+                // Returning host after refresh: wait briefly for an existing peer to wrap room key, else generate fresh
+                window.setTimeout(async () => {
+                  if (!active || roomKeyRef.current) return;
+                  const freshKey = await generateRoomKey();
+                  roomKeyRef.current = freshKey;
+                  const fp = await computeSafetyFingerprint(freshKey);
+                  if (active) {
+                    setSafetyFingerprint(fp);
+                    await flushPendingEncryptedHistory(freshKey);
+                  }
+                }, 2200);
               }
               break;
             }
@@ -697,7 +747,9 @@ export function useClassroomSession({
                 prev
                   .filter((p) => p.id !== msg.participantId)
                   .map((p) =>
-                    msg.newHostId && p.id === msg.newHostId ? { ...p, isHost: true } : p,
+                    msg.newHostId && p.id === msg.newHostId
+                      ? { ...p, isHost: true, isCohost: false }
+                      : p,
                   ),
               );
               break;
@@ -816,10 +868,28 @@ export function useClassroomSession({
               if (!key) break;
               try {
                 const payload = await decryptJson<DecryptedChatPayload>(key, msg.envelope);
+                let addedNew = false;
                 setChatMessages((prev) => {
                   if (prev.some((m) => m.id === payload.id)) return prev;
+                  addedNew = true;
                   return [...prev, { ...payload, scopeId: msg.scopeId }];
                 });
+                if (
+                  addedNew &&
+                  payload.senderId !== selfIdRef.current &&
+                  !isRoomChatOpenRef.current
+                ) {
+                  playMessageChime();
+                  setIncomingChatNotice({
+                    id: payload.id,
+                    senderName: payload.senderName,
+                    text: payload.text,
+                    scopeId: msg.scopeId,
+                  });
+                  window.setTimeout(() => {
+                    setIncomingChatNotice((curr) => (curr?.id === payload.id ? null : curr));
+                  }, 5000);
+                }
               } catch {
                 // Ignore undecryptable envelope
               }
@@ -849,6 +919,7 @@ export function useClassroomSession({
                   return next;
                 });
                 if (openDmPeerIdRef.current !== partnerId) {
+                  playMessageChime();
                   setUnreadDmCounts((prev) => {
                     const next = new Map(prev);
                     next.set(partnerId, (next.get(partnerId) ?? 0) + 1);
@@ -857,12 +928,13 @@ export function useClassroomSession({
                   setIncomingDmNotice({
                     partnerId,
                     senderName: sender?.name ?? payload.senderName,
+                    text: payload.text,
                   });
                   window.setTimeout(() => {
                     setIncomingDmNotice((curr) =>
                       curr?.partnerId === partnerId ? null : curr,
                     );
-                  }, 4200);
+                  }, 5000);
                 }
               } catch {
                 // Ignore undecryptable DM envelope
@@ -947,6 +1019,23 @@ export function useClassroomSession({
                   : `${msg.byHostName} muted your microphone.`,
               );
               window.setTimeout(() => setRecallBanner(null), 4000);
+              break;
+            }
+
+            case 'host:cohost-updated': {
+              setParticipants((prev) =>
+                prev.map((p) =>
+                  p.id === msg.participantId ? { ...p, isCohost: msg.isCohost } : p,
+                ),
+              );
+              if (msg.participantId === selfIdRef.current) {
+                setRecallBanner(
+                  msg.isCohost
+                    ? `${msg.byHostName} assigned you as Co-Host. You can now admit waiting members.`
+                    : `${msg.byHostName} removed your Co-Host role.`,
+                );
+                window.setTimeout(() => setRecallBanner(null), 4500);
+              }
               break;
             }
 
@@ -1305,6 +1394,17 @@ export function useClassroomSession({
     [sendWs],
   );
 
+  const setParticipantCohost = useCallback(
+    (participantId: string, isCohost: boolean) => {
+      sendWs({ type: 'host:set-cohost', participantId, isCohost });
+    },
+    [sendWs],
+  );
+
+  const dismissChatNotice = useCallback(() => {
+    setIncomingChatNotice(null);
+  }, []);
+
   const pinParticipant = useCallback(
     (participantId: string | null) => {
       sendWs({ type: 'host:pin-participant', participantId });
@@ -1335,12 +1435,13 @@ export function useClassroomSession({
 
   const leaveSession = useCallback(() => {
     intentionalLeaveRef.current = true;
+    sendWs({ type: 'room:leave' });
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
     }
     onLeave();
-  }, [onLeave]);
+  }, [onLeave, sendWs]);
 
   return {
     status,
@@ -1359,6 +1460,8 @@ export function useClassroomSession({
     directMessages,
     unreadDmCounts,
     incomingDmNotice,
+    incomingChatNotice,
+    dismissChatNotice,
     chalkPages,
     activeChalkPageId,
     setActiveChalkPageId,
@@ -1387,6 +1490,7 @@ export function useClassroomSession({
     lowerAllHands,
     muteAllParticipants,
     setParticipantMic,
+    setParticipantCohost,
     pinParticipant,
     toggleWaitingRoom,
     admitWaitingGuest,

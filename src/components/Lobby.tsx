@@ -303,12 +303,12 @@ export const Lobby: React.FC<LobbyProps> = ({
             )}
           </div>
 
-          {/* Filter stock strip */}
+          {/* Filter stock strip (Classic & Beauty Lenses) */}
           <div className="mt-5 pt-4 border-t border-[#D4943A]/15">
             <div className="flex items-center justify-between mb-2.5">
               <span className="text-xs font-medium text-[#B7B0A2] flex items-center gap-1.5">
                 <Film className="w-3.5 h-3.5 text-[#D4943A]" />
-                <span>Camera Film Stock</span>
+                <span>Camera &amp; Beauty Filters</span>
               </span>
               <span className="text-xs text-[#B7B0A2] tabular-nums">
                 Streamed live to peers
@@ -325,7 +325,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                       playMechanicalClick('on');
                       setFilter(item.id);
                     }}
-                    className={`min-h-[44px] px-3 py-2 rounded-xl text-left transition-colors border ${
+                    className={`min-h-[44px] px-3 py-2 rounded-xl text-left transition-colors border cursor-pointer ${
                       active
                         ? 'bg-[#D4943A]/15 border-[#D4943A] text-[#F4EFE6]'
                         : 'bg-[#141715] border-[#D4943A]/15 text-[#B7B0A2] hover:border-[#D4943A]/40 hover:text-[#F4EFE6]'
@@ -335,7 +335,13 @@ export const Lobby: React.FC<LobbyProps> = ({
                       <span className="text-xs font-semibold truncate">{item.label}</span>
                       {active && <Check className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" />}
                     </div>
-                    <span className="block text-[11px] text-[#B7B0A2]/80 mt-0.5 font-mono">
+                    <span
+                      className={`block text-[11px] mt-0.5 font-mono ${
+                        item.category === 'beauty'
+                          ? 'text-[#E8AE58]/90'
+                          : 'text-[#B7B0A2]/80'
+                      }`}
+                    >
                       {item.year}
                     </span>
                   </button>

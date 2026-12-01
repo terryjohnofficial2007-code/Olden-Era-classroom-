@@ -1,4 +1,12 @@
-export type CameraFilterId = 'natural' | 'super8' | 'polaroid74' | 'crt_noir';
+export type CameraFilterId =
+  | 'natural'
+  | 'super8'
+  | 'polaroid74'
+  | 'crt_noir'
+  | 'porcelain_glow'
+  | 'rose_quartz'
+  | 'golden_hour'
+  | 'velvet_bloom';
 
 export type StageViewMode = 'spotlight' | 'gallery' | 'chalkboard';
 
@@ -9,6 +17,7 @@ export interface Participant {
   name: string;
   initials: string;
   isHost: boolean;
+  isCohost?: boolean;
   micOn: boolean;
   camOn: boolean;
   screenSharing: boolean;
@@ -134,30 +143,63 @@ export const CAMERA_FILTERS: {
   label: string;
   year: string;
   description: string;
+  category: 'classic' | 'beauty';
 }[] = [
   {
     id: 'natural',
     label: 'Natural Optics',
     year: 'Clear',
     description: 'Unfiltered lens feed',
+    category: 'classic',
   },
   {
     id: 'super8',
     label: 'Super 8 Sepia',
     year: '1972',
     description: 'Warm sepia tone & subtle film grain',
+    category: 'classic',
   },
   {
     id: 'polaroid74',
     label: "Polaroid '74",
     year: '1974',
     description: 'Amber-washed highlights & soft edge vignette',
+    category: 'classic',
   },
   {
     id: 'crt_noir',
     label: 'CRT Noir',
     year: '1976',
     description: 'Monochrome broadcast scanlines & contrast',
+    category: 'classic',
+  },
+  {
+    id: 'porcelain_glow',
+    label: 'Porcelain Glow',
+    year: 'Beauty',
+    description: 'Soft-focus skin smoothing & luminous studio fill',
+    category: 'beauty',
+  },
+  {
+    id: 'rose_quartz',
+    label: 'Rose Quartz',
+    year: 'Beauty',
+    description: 'Delicate rosy cheek warmth & pearlescent blur',
+    category: 'beauty',
+  },
+  {
+    id: 'golden_hour',
+    label: 'Golden Hour',
+    year: 'Beauty',
+    description: 'Sun-kissed radiance & flattering amber softness',
+    category: 'beauty',
+  },
+  {
+    id: 'velvet_bloom',
+    label: 'Velvet Bloom',
+    year: 'Beauty',
+    description: 'Airbrushed matte complexion & gentle peach glow',
+    category: 'beauty',
   },
 ];
 
@@ -172,6 +214,10 @@ export type ClientWsMessage =
       filter: CameraFilterId;
       publicKeyJwk: JsonWebKey;
       verificationToken: string;
+      clientSessionId?: string;
+    }
+  | {
+      type: 'room:leave';
     }
   | {
       type: 'media:state';
@@ -246,6 +292,11 @@ export type ClientWsMessage =
       type: 'host:set-participant-mic';
       participantId: string;
       micOn: boolean;
+    }
+  | {
+      type: 'host:set-cohost';
+      participantId: string;
+      isCohost: boolean;
     }
   | {
       type: 'host:pin-participant';
@@ -375,6 +426,12 @@ export type ServerWsMessage =
   | {
       type: 'host:mic-override';
       micOn: boolean;
+      byHostName: string;
+    }
+  | {
+      type: 'host:cohost-updated';
+      participantId: string;
+      isCohost: boolean;
       byHostName: string;
     }
   | {

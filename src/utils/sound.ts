@@ -110,3 +110,33 @@ export function playEntranceChime(): void {
     osc.stop(now + note.offset + 0.38);
   }
 }
+
+/**
+ * Soft, pleasant two-note notification chime for incoming chat or private messages
+ */
+export function playMessageChime(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const notes = [
+    { freq: 659.25, offset: 0 },
+    { freq: 880, offset: 0.08 },
+  ];
+
+  for (const note of notes) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(note.freq, now + note.offset);
+
+    gain.gain.setValueAtTime(0.001, now + note.offset);
+    gain.gain.linearRampToValueAtTime(0.055, now + note.offset + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + note.offset + 0.24);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + note.offset);
+    osc.stop(now + note.offset + 0.26);
+  }
+}

@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Shield,
   ShieldCheck,
   Users,
   Video,
@@ -42,6 +43,7 @@ interface LectureDrawersProps {
   onClose: () => void;
   selfId: string;
   isHost: boolean;
+  isCohost: boolean;
   wsStatus: 'connecting' | 'waiting' | 'connected' | 'error';
   peerConnectionStates: Map<string, RTCPeerConnectionState>;
   participants: Participant[];
@@ -64,6 +66,7 @@ interface LectureDrawersProps {
   onLowerAllHands: () => void;
   onMuteAll: () => void;
   onSetParticipantMic: (participantId: string, micOn: boolean) => void;
+  onSetParticipantCohost: (participantId: string, isCohost: boolean) => void;
   onPinParticipant: (participantId: string | null) => void;
   onToggleWaitingRoom: (enabled: boolean) => void;
   onAdmitWaiting: (guestId: string | 'all') => void;
@@ -81,6 +84,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
   onClose,
   selfId,
   isHost,
+  isCohost,
   wsStatus,
   peerConnectionStates,
   participants,
@@ -103,6 +107,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
   onLowerAllHands,
   onMuteAll,
   onSetParticipantMic,
+  onSetParticipantCohost,
   onPinParticipant,
   onToggleWaitingRoom,
   onAdmitWaiting,
@@ -169,6 +174,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
     setDraft('');
   };
 
+  const canManageWaitingRoom = isHost || isCohost;
+
   return (
     <aside
       aria-label="Classroom drawer"
@@ -187,7 +194,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                 id: 'people',
                 label: `Seats (${participants.length})`,
                 icon: Users,
-                badge: isHost ? waitingGuests.length : 0,
+                badge: canManageWaitingRoom ? waitingGuests.length : 0,
               },
               { id: 'breakouts', label: 'Breakouts', icon: DoorOpen, badge: 0 },
               { id: 'security', label: 'E2EE', icon: ShieldCheck, badge: 0 },
@@ -547,19 +554,21 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                 )}
               </div>
 
-              {isHost && (
-                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playMechanicalClick('off');
-                      onMuteAll();
-                    }}
-                    className="min-h-[36px] px-2.5 rounded-xl bg-[#23201B] border border-[#D4943A]/25 hover:border-[#E8AE58] text-xs font-medium text-[#F4EFE6] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-                  >
-                    <MicOff className="w-3.5 h-3.5 text-[#C84B31]" />
-                    <span>Mute All</span>
-                  </button>
+              {canManageWaitingRoom && (
+                <div className={`grid ${isHost ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5 pt-0.5`}>
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMechanicalClick('off');
+                        onMuteAll();
+                      }}
+                      className="min-h-[36px] px-2.5 rounded-xl bg-[#23201B] border border-[#D4943A]/25 hover:border-[#E8AE58] text-xs font-medium text-[#F4EFE6] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <MicOff className="w-3.5 h-3.5 text-[#C84B31]" />
+                      <span>Mute All</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -618,8 +627,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto lecture-scroll p-3.5 space-y-3">
-              {/* Waiting Foyer Admission Queue (Host Only) */}
-              {isHost && waitingGuests.length > 0 && (
+              {/* Waiting Foyer Admission Queue (Host & Co-Host) */}
+              {canManageWaitingRoom && waitingGuests.length > 0 && (
                 <div className="bg-[#23201B] border border-[#E8AE58]/50 rounded-xl p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-[#E8AE58]">
@@ -786,6 +795,12 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                               <div className="text-[11px] text-[#B7B0A2] flex items-center gap-1.5 flex-wrap">
                                 {person.isHost && <span className="text-[#E8AE58]">Host</span>}
                                 {person.isHost && <span aria-hidden="true">·</span>}
+                                {!person.isHost && person.isCohost && (
+                                  <>
+                                    <span className="text-[#E8AE58]">Co-Host</span>
+                                    <span aria-hidden="true">·</span>
+                                  </>
+                                )}
                                 {isPinned && <span className="text-[#E8AE58]">Pinned</span>}
                                 {isPinned && <span aria-hidden="true">·</span>}
                                 <span>{roomName}</span>
@@ -806,6 +821,34 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                                 <MessageSquare className="w-3 h-3" />
                                 <span>{unreadDm > 0 ? unreadDm : 'DM'}</span>
                               </span>
+                            )}
+                            {isHost && isOther && !person.isHost && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playMechanicalClick(person.isCohost ? 'off' : 'on');
+                                  onSetParticipantCohost(person.id, !person.isCohost);
+                                }}
+                                title={
+                                  person.isCohost
+                                    ? `Remove Co-Host from ${person.name}`
+                                    : `Allow ${person.name} as Co-Host to admit waiting members`
+                                }
+                                aria-label={
+                                  person.isCohost
+                                    ? `Remove Co-Host from ${person.name}`
+                                    : `Make ${person.name} Co-Host`
+                                }
+                                className={`min-h-[28px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                  person.isCohost
+                                    ? 'bg-[#D4943A] text-[#141715] font-semibold'
+                                    : 'bg-[#23201B] text-[#B7B0A2] border border-[#D4943A]/20 hover:border-[#E8AE58] hover:text-[#F4EFE6]'
+                                }`}
+                              >
+                                <Shield className="w-3 h-3" />
+                                <span>{person.isCohost ? 'Co-Host' : 'Make Co-Host'}</span>
+                              </button>
                             )}
                             {isHost && (
                               <button

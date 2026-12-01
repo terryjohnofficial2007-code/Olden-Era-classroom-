@@ -73,6 +73,14 @@ export function useFilteredStream(
           ctx.filter = 'contrast(0.93) saturate(1.18) sepia(0.24) brightness(1.04)';
         } else if (activeFilter === 'crt_noir') {
           ctx.filter = 'grayscale(1) contrast(1.4) brightness(0.97)';
+        } else if (activeFilter === 'porcelain_glow') {
+          ctx.filter = 'brightness(1.08) contrast(0.95) saturate(1.05)';
+        } else if (activeFilter === 'rose_quartz') {
+          ctx.filter = 'brightness(1.07) contrast(0.96) saturate(1.14) sepia(0.05)';
+        } else if (activeFilter === 'golden_hour') {
+          ctx.filter = 'brightness(1.06) contrast(1.01) saturate(1.18) sepia(0.14)';
+        } else if (activeFilter === 'velvet_bloom') {
+          ctx.filter = 'brightness(1.07) contrast(0.92) saturate(1.08)';
         } else {
           ctx.filter = 'none';
         }
@@ -119,6 +127,55 @@ export function useFilteredStream(
           vig.addColorStop(0, 'rgba(0,0,0,0)');
           vig.addColorStop(1, 'rgba(0, 0, 0, 0.5)');
           ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, w, h);
+        } else if (activeFilter === 'porcelain_glow') {
+          // Soft-focus diffusion pass for smooth skin texture + bright center studio glow
+          ctx.save();
+          ctx.globalAlpha = 0.28;
+          ctx.filter = 'blur(3.5px) brightness(1.08)';
+          ctx.drawImage(sourceVideo, 0, 0, w, h);
+          ctx.restore();
+
+          const glow = ctx.createRadialGradient(w / 2, h * 0.42, w * 0.08, w / 2, h / 2, w * 0.68);
+          glow.addColorStop(0, 'rgba(255, 250, 244, 0.12)');
+          glow.addColorStop(1, 'rgba(255, 245, 238, 0.02)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(0, 0, w, h);
+        } else if (activeFilter === 'rose_quartz') {
+          // Pearlescent soft blur + delicate rose-quartz warmth
+          ctx.save();
+          ctx.globalAlpha = 0.26;
+          ctx.filter = 'blur(3px) brightness(1.07) saturate(1.12)';
+          ctx.drawImage(sourceVideo, 0, 0, w, h);
+          ctx.restore();
+
+          const rose = ctx.createRadialGradient(w / 2, h * 0.45, w * 0.1, w / 2, h / 2, w * 0.7);
+          rose.addColorStop(0, 'rgba(255, 198, 214, 0.11)');
+          rose.addColorStop(1, 'rgba(244, 168, 190, 0.05)');
+          ctx.fillStyle = rose;
+          ctx.fillRect(0, 0, w, h);
+        } else if (activeFilter === 'golden_hour') {
+          // Luminous sun-kissed softness + warm top-lit golden radiance
+          ctx.save();
+          ctx.globalAlpha = 0.22;
+          ctx.filter = 'blur(3px) brightness(1.06) saturate(1.15)';
+          ctx.drawImage(sourceVideo, 0, 0, w, h);
+          ctx.restore();
+
+          const sun = ctx.createRadialGradient(w * 0.5, h * 0.28, w * 0.06, w / 2, h / 2, w * 0.72);
+          sun.addColorStop(0, 'rgba(255, 212, 138, 0.15)');
+          sun.addColorStop(1, 'rgba(218, 148, 68, 0.04)');
+          ctx.fillStyle = sun;
+          ctx.fillRect(0, 0, w, h);
+        } else if (activeFilter === 'velvet_bloom') {
+          // Airbrushed matte velvet diffusion + soft peach complexion wash
+          ctx.save();
+          ctx.globalAlpha = 0.31;
+          ctx.filter = 'blur(4px) brightness(1.07)';
+          ctx.drawImage(sourceVideo, 0, 0, w, h);
+          ctx.restore();
+
+          ctx.fillStyle = 'rgba(255, 216, 198, 0.08)';
           ctx.fillRect(0, 0, w, h);
         }
       }

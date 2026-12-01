@@ -18,6 +18,7 @@ interface ConnectedPeer {
   participant: Participant;
   ws: WebSocket;
   missedPongs: number;
+  clientId: string;
 }
 
 interface WaitingPeer {
@@ -25,11 +26,15 @@ interface WaitingPeer {
   publicKeyJwk: JsonWebKey | null;
   ws: WebSocket;
   missedPongs: number;
+  clientId: string;
   onAdmitted: (peerId: string) => void;
 }
 
 interface RoomState {
   code: string;
+  hostClientId: string;
+  cohostClientIds: Set<string>;
+  emptyRoomTimer: ReturnType<typeof setTimeout> | null;
   peers: Map<string, ConnectedPeer>;
   waitingPeers: Map<string, WaitingPeer>;
   waitingRoomEnabled: boolean;
@@ -41,7 +46,17 @@ interface RoomState {
 
 const PORT = 3000;
 const ROOM_CODE_REGEX = /^[a-z0-9-]{3,24}$/;
-const VALID_FILTERS = new Set<CameraFilterId>(['natural', 'super8', 'polaroid74', 'crt_noir']);
+const VALID_FILTERS = new Set<CameraFilterId>([
+  'natural',
+  'super8',
+  'polaroid74',
+  'crt_noir',
+  'porcelain_glow',
+  'rose_quartz',
+  'golden_hour',
+  'velvet_bloom',
+]);
+const EMPTY_ROOM_GRACE_MS = 45 * 1000;
 const GATE_SECRET =
   process.env.SECURITY_GATE_SECRET || crypto.randomBytes(32).toString('hex');
 const CHALLENGE_DIFFICULTY = 3; // Leading '000' hex nibbles (~4k SHA-256 iterations)
@@ -121,6 +136,9 @@ function getOrCreateRoom(code: string): RoomState {
   if (!room) {
     room = {
       code,
+      hostClientId: '',
+      cohostClientIds: new Set(),
+      emptyRoomTimer: null,
       peers: new Map(),
       waitingPeers: new Map(),
       waitingRoomEnabled: false,
@@ -130,6 +148,9 @@ function getOrCreateRoom(code: string): RoomState {
       chatHistory: new Map([['main', []]]),
     };
     rooms.set(code, room);
+  } else if (room.emptyRoomTimer) {
+    clearTimeout(room.emptyRoomTimer);
+    room.emptyRoomTimer = null;
   }
   return room;
 }
@@ -172,13 +193,17 @@ function listWaitingGuests(room: RoomState): WaitingGuest[] {
   return Array.from(room.waitingPeers.values()).map((w) => w.guest);
 }
 
+function canManageWaitingRoom(participant: Participant): boolean {
+  return participant.isHost || Boolean(participant.isCohost);
+}
+
 function broadcastWaitingRoomState(room: RoomState): void {
   const guests = listWaitingGuests(room);
   for (const peer of room.peers.values()) {
     sendToPeer(peer.ws, {
       type: 'waiting-room:updated',
       waitingRoomEnabled: room.waitingRoomEnabled,
-      waitingGuests: peer.participant.isHost ? guests : [],
+      waitingGuests: canManageWaitingRoom(peer.participant) ? guests : [],
     });
   }
 }
@@ -189,8 +214,9 @@ function admitPeerIntoRoom(
   participant: Participant,
   ws: WebSocket,
   missedPongs: number,
+  clientId: string,
 ): void {
-  room.peers.set(peerId, { participant, ws, missedPongs });
+  room.peers.set(peerId, { participant, ws, missedPongs, clientId });
 
   sendToPeer(ws, {
     type: 'room:joined',
@@ -201,7 +227,7 @@ function admitPeerIntoRoom(
     breakoutRooms: room.breakoutRooms,
     pinnedParticipantId: room.pinnedParticipantId,
     waitingRoomEnabled: room.waitingRoomEnabled,
-    waitingGuests: participant.isHost ? listWaitingGuests(room) : [],
+    waitingGuests: canManageWaitingRoom(participant) ? listWaitingGuests(room) : [],
     chalkHistory: room.chalkHistory.get('main') ?? [],
     chatHistory: room.chatHistory.get('main') ?? [],
   });
@@ -215,14 +241,17 @@ function admitPeerIntoRoom(
     peerId,
   );
 
-  // Request an existing peer (preferring host) to wrap the room E2EE key for the joiner
-  if (!participant.isHost && participant.publicKeyJwk) {
+  // Request an existing peer (preferring host/co-host) to wrap the room E2EE key for the joiner
+  if (participant.publicKeyJwk) {
     const existingPeers = Array.from(room.peers.values()).filter(
       (p) => p.participant.id !== peerId && p.participant.publicKeyJwk,
     );
-    const hostPeer = existingPeers.find((p) => p.participant.isHost) ?? existingPeers[0];
-    if (hostPeer) {
-      sendToPeer(hostPeer.ws, {
+    const keyHolder =
+      existingPeers.find((p) => p.participant.isHost) ??
+      existingPeers.find((p) => p.participant.isCohost) ??
+      existingPeers[0];
+    if (keyHolder) {
+      sendToPeer(keyHolder.ws, {
         type: 'e2ee:request-key',
         requesterId: peerId,
         requesterPublicKeyJwk: participant.publicKeyJwk,
@@ -235,14 +264,23 @@ function removeWaitingGuest(roomCode: string, guestId: string): void {
   const room = rooms.get(roomCode);
   if (!room) return;
   if (!room.waitingPeers.delete(guestId)) return;
-  if (room.peers.size === 0 && room.waitingPeers.size === 0) {
-    rooms.delete(roomCode);
+  if (room.peers.size === 0 && room.waitingPeers.size === 0 && !room.emptyRoomTimer) {
+    room.emptyRoomTimer = setTimeout(() => {
+      const current = rooms.get(roomCode);
+      if (current && current.peers.size === 0 && current.waitingPeers.size === 0) {
+        rooms.delete(roomCode);
+      }
+    }, EMPTY_ROOM_GRACE_MS);
     return;
   }
   broadcastWaitingRoomState(room);
 }
 
-function removePeerFromRoom(roomCode: string, peerId: string): void {
+function removePeerFromRoom(
+  roomCode: string,
+  peerId: string,
+  isIntentionalLeave = false,
+): void {
   const room = rooms.get(roomCode);
   if (!room) return;
   const departing = room.peers.get(peerId);
@@ -251,13 +289,36 @@ function removePeerFromRoom(roomCode: string, peerId: string): void {
   room.peers.delete(peerId);
 
   if (room.peers.size === 0) {
-    for (const waiting of room.waitingPeers.values()) {
-      sendToPeer(waiting.ws, {
-        type: 'room:declined',
-        message: 'The host ended the lecture session.',
-      });
+    if (isIntentionalLeave) {
+      if (room.emptyRoomTimer) {
+        clearTimeout(room.emptyRoomTimer);
+        room.emptyRoomTimer = null;
+      }
+      for (const waiting of room.waitingPeers.values()) {
+        sendToPeer(waiting.ws, {
+          type: 'room:declined',
+          message: 'The host ended the lecture session.',
+        });
+      }
+      rooms.delete(roomCode);
+      return;
     }
-    rooms.delete(roomCode);
+
+    // Transient disconnect when solo: hold room & host reservation briefly so reconnect/refresh keeps host
+    if (!room.emptyRoomTimer) {
+      room.emptyRoomTimer = setTimeout(() => {
+        const current = rooms.get(roomCode);
+        if (current && current.peers.size === 0) {
+          for (const waiting of current.waitingPeers.values()) {
+            sendToPeer(waiting.ws, {
+              type: 'room:declined',
+              message: 'The host ended the lecture session.',
+            });
+          }
+          rooms.delete(roomCode);
+        }
+      }, EMPTY_ROOM_GRACE_MS);
+    }
     return;
   }
 
@@ -267,10 +328,16 @@ function removePeerFromRoom(roomCode: string, peerId: string): void {
   }
 
   let newHostId: string | null = null;
-  if (departing.participant.isHost) {
-    const nextPeer = room.peers.values().next().value;
+  if (departing.participant.isHost && isIntentionalLeave) {
+    // Only transfer host if the host intentionally left the lecture hall
+    const peersList = Array.from(room.peers.values());
+    const nextPeer =
+      peersList.find((p) => Boolean(p.participant.isCohost)) ?? peersList[0];
     if (nextPeer) {
       nextPeer.participant.isHost = true;
+      nextPeer.participant.isCohost = false;
+      room.hostClientId = nextPeer.clientId;
+      room.cohostClientIds.delete(nextPeer.clientId);
       newHostId = nextPeer.participant.id;
     }
   }
@@ -450,6 +517,7 @@ self.addEventListener('activate', (event) => {
     let activeRoomCode: string | null = null;
     let activePeerId: string | null = null;
     let waitingGuestId: string | null = null;
+    let intentionalLeave = false;
 
     const resetLiveness = () => {
       if (!activeRoomCode) return;
@@ -507,7 +575,32 @@ self.addEventListener('activate', (event) => {
           return;
         }
 
+        const rawClientId =
+          typeof msg.clientSessionId === 'string'
+            ? msg.clientSessionId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+            : '';
+        const clientId = rawClientId || crypto.randomUUID();
+
         const room = getOrCreateRoom(roomCode);
+
+        // Clean up any stale socket belonging to the exact same clientSessionId before capacity check
+        for (const [existingPeerId, existingPeer] of room.peers.entries()) {
+          if (existingPeer.clientId === clientId) {
+            room.peers.delete(existingPeerId);
+            broadcastRoom(room, {
+              type: 'user:left',
+              participantId: existingPeerId,
+              name: existingPeer.participant.name,
+              newHostId: null,
+            });
+          }
+        }
+        for (const [existingGuestId, existingWaiting] of room.waitingPeers.entries()) {
+          if (existingWaiting.clientId === clientId) {
+            room.waitingPeers.delete(existingGuestId);
+          }
+        }
+
         if (room.peers.size >= MAX_ROOM_CAPACITY) {
           sendToPeer(ws, {
             type: 'room:error',
@@ -517,13 +610,19 @@ self.addEventListener('activate', (event) => {
           return;
         }
 
+        if (!room.hostClientId) {
+          room.hostClientId = clientId;
+        }
+
         const peerId = crypto.randomUUID();
-        const isHost = room.peers.size === 0;
+        const isHost = clientId === room.hostClientId;
+        const isCohost = !isHost && room.cohostClientIds.has(clientId);
         const filter: CameraFilterId = VALID_FILTERS.has(msg.filter) ? msg.filter : 'natural';
         const publicKeyJwk =
           msg.publicKeyJwk && typeof msg.publicKeyJwk === 'object' ? msg.publicKeyJwk : null;
 
-        if (!isHost && room.waitingRoomEnabled) {
+        // Host and Co-Hosts always bypass the waiting foyer when reconnecting
+        if (!isHost && !isCohost && room.waitingRoomEnabled) {
           const guest: WaitingGuest = {
             id: peerId,
             name,
@@ -542,6 +641,7 @@ self.addEventListener('activate', (event) => {
             publicKeyJwk,
             ws,
             missedPongs: 0,
+            clientId,
             onAdmitted: (admittedId: string) => {
               waitingGuestId = null;
               activePeerId = admittedId;
@@ -563,6 +663,7 @@ self.addEventListener('activate', (event) => {
           name,
           initials: makeInitials(name),
           isHost,
+          isCohost,
           micOn: Boolean(msg.micOn),
           camOn: Boolean(msg.camOn),
           screenSharing: false,
@@ -575,7 +676,25 @@ self.addEventListener('activate', (event) => {
 
         activeRoomCode = roomCode;
         activePeerId = peerId;
-        admitPeerIntoRoom(room, peerId, participant, ws, 0);
+        admitPeerIntoRoom(room, peerId, participant, ws, 0, clientId);
+        return;
+      }
+
+      if (msg.type === 'room:leave') {
+        intentionalLeave = true;
+        if (activeRoomCode && activePeerId) {
+          const rCode = activeRoomCode;
+          const pId = activePeerId;
+          activePeerId = null;
+          activeRoomCode = null;
+          removePeerFromRoom(rCode, pId, true);
+        } else if (activeRoomCode && waitingGuestId) {
+          const rCode = activeRoomCode;
+          const gId = waitingGuestId;
+          waitingGuestId = null;
+          activeRoomCode = null;
+          removeWaitingGuest(rCode, gId);
+        }
         return;
       }
 
@@ -896,6 +1015,34 @@ self.addEventListener('activate', (event) => {
           break;
         }
 
+        case 'host:set-cohost': {
+          if (!currentPeer.participant.isHost) return;
+          if (typeof msg.participantId !== 'string' || msg.participantId === activePeerId) return;
+          const targetPeer = room.peers.get(msg.participantId);
+          if (!targetPeer || targetPeer.participant.isHost) return;
+
+          const nextCohost = Boolean(msg.isCohost);
+          targetPeer.participant.isCohost = nextCohost;
+          if (nextCohost) {
+            room.cohostClientIds.add(targetPeer.clientId);
+          } else {
+            room.cohostClientIds.delete(targetPeer.clientId);
+          }
+
+          broadcastRoom(room, {
+            type: 'participant:updated',
+            participant: targetPeer.participant,
+          });
+          broadcastRoom(room, {
+            type: 'host:cohost-updated',
+            participantId: targetPeer.participant.id,
+            isCohost: nextCohost,
+            byHostName: currentPeer.participant.name,
+          });
+          broadcastWaitingRoomState(room);
+          break;
+        }
+
         case 'host:pin-participant': {
           if (!currentPeer.participant.isHost) return;
           const targetId = msg.participantId;
@@ -909,14 +1056,14 @@ self.addEventListener('activate', (event) => {
         }
 
         case 'host:toggle-waiting-room': {
-          if (!currentPeer.participant.isHost) return;
+          if (!canManageWaitingRoom(currentPeer.participant)) return;
           room.waitingRoomEnabled = Boolean(msg.enabled);
           broadcastWaitingRoomState(room);
           break;
         }
 
         case 'host:admit-waiting': {
-          if (!currentPeer.participant.isHost) return;
+          if (!canManageWaitingRoom(currentPeer.participant)) return;
           const guestsToAdmit =
             msg.guestId === 'all'
               ? Array.from(room.waitingPeers.values())
@@ -941,6 +1088,7 @@ self.addEventListener('activate', (event) => {
               name: waiting.guest.name,
               initials: waiting.guest.initials,
               isHost: false,
+              isCohost: room.cohostClientIds.has(waiting.clientId),
               micOn: waiting.guest.micOn,
               camOn: waiting.guest.camOn,
               screenSharing: false,
@@ -957,6 +1105,7 @@ self.addEventListener('activate', (event) => {
               participant,
               waiting.ws,
               waiting.missedPongs,
+              waiting.clientId,
             );
           }
 
@@ -965,13 +1114,13 @@ self.addEventListener('activate', (event) => {
         }
 
         case 'host:decline-waiting': {
-          if (!currentPeer.participant.isHost) return;
+          if (!canManageWaitingRoom(currentPeer.participant)) return;
           const waiting = room.waitingPeers.get(msg.guestId);
           if (!waiting) return;
           room.waitingPeers.delete(msg.guestId);
           sendToPeer(waiting.ws, {
             type: 'room:declined',
-            message: 'The host declined admission to this lecture hall.',
+            message: 'The host or co-host declined admission to this lecture hall.',
           });
           broadcastWaitingRoomState(room);
           break;
@@ -981,7 +1130,7 @@ self.addEventListener('activate', (event) => {
 
     ws.on('close', () => {
       if (activeRoomCode && activePeerId) {
-        removePeerFromRoom(activeRoomCode, activePeerId);
+        removePeerFromRoom(activeRoomCode, activePeerId, intentionalLeave);
       } else if (activeRoomCode && waitingGuestId) {
         removeWaitingGuest(activeRoomCode, waitingGuestId);
       }
