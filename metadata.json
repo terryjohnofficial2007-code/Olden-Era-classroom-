@@ -1,0 +1,11 @@
+{
+  "name": "Olden era",
+  "description": "1970s Lecture Hall end-to-end encrypted video classroom for up to 56 participants with live vintage camera filters, multi-page chalkboard, screen sharing, and breakout rooms.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

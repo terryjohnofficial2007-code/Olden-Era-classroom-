@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-hall-canvas: #141715;
+  --color-hall-slate: #1C211E;
+  --color-hall-walnut: #23201B;
+  --color-hall-paper: #F4EFE6;
+  --color-hall-brass: #D4943A;
+  --color-hall-amber: #E8AE58;
+  --color-hall-vermilion: #C84B31;
+  --color-hall-chalk: #F4F1EA;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-hall-canvas);
+    color: var(--color-hall-chalk);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle 1970s chalkboard & walnut grain texture overlay */
+.vintage-grain {
+  background-image: radial-gradient(rgba(244, 239, 230, 0.03) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+/* Chalkboard slate surface */
+.chalkboard-surface {
+  background:
+    radial-gradient(circle at 25% 20%, rgba(255, 255, 255, 0.035), transparent 55%),
+    radial-gradient(circle at 80% 75%, rgba(212, 148, 58, 0.03), transparent 50%),
+    linear-gradient(180deg, #1b2a22 0%, #16231c 100%);
+}
+
+/* Custom thin scrollbars for lecture drawers */
+.lecture-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.lecture-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lecture-scroll::-webkit-scrollbar-thumb {
+  background: rgba(212, 148, 58, 0.28);
+  border-radius: 3px;
+}
+.lecture-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 148, 58, 0.45);
+}
+
+@keyframes floatUpReaction {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.85);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1.08);
+  }
+  80% {
+    opacity: 0.95;
+    transform: translateY(-120px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-165px) scale(0.92);
+  }
+}
+
+.animate-reaction-float {
+  animation: floatUpReaction 2.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-reaction-float {
+    animation-duration: 0.2s;
+  }
+}
