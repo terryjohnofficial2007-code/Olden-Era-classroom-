@@ -10,6 +10,7 @@ import {
   EncryptedEnvelope,
   MAX_ROOM_CAPACITY,
   Participant,
+  PublicHallListing,
   ServerWsMessage,
   WaitingGuest,
 } from './src/types/classroom.ts';
@@ -32,12 +33,22 @@ interface WaitingPeer {
 
 interface RoomState {
   code: string;
+  title: string;
+  isPublic: boolean;
+  hostName: string;
+  hostAffiliation: string;
+  createdAt: number;
   hostClientId: string;
   cohostClientIds: Set<string>;
+  bannedClientIds: Set<string>;
+  blackboardOverrides: Map<string, boolean>;
   emptyRoomTimer: ReturnType<typeof setTimeout> | null;
   peers: Map<string, ConnectedPeer>;
   waitingPeers: Map<string, WaitingPeer>;
   waitingRoomEnabled: boolean;
+  roomLocked: boolean;
+  studentChatEnabled: boolean;
+  blackboardRestricted: boolean;
   pinnedParticipantId: string | null;
   breakoutRooms: BreakoutRoom[];
   chalkHistory: Map<string, EncryptedEnvelope[]>;
@@ -131,17 +142,32 @@ function isValidEnvelope(env: unknown): env is EncryptedEnvelope {
   );
 }
 
+function sanitizeShortField(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/\s+/g, ' ').slice(0, maxLen);
+}
+
 function getOrCreateRoom(code: string): RoomState {
   let room = rooms.get(code);
   if (!room) {
     room = {
       code,
+      title: 'Main Hall',
+      isPublic: false,
+      hostName: '',
+      hostAffiliation: '',
+      createdAt: Date.now(),
       hostClientId: '',
       cohostClientIds: new Set(),
+      bannedClientIds: new Set(),
+      blackboardOverrides: new Map(),
       emptyRoomTimer: null,
       peers: new Map(),
       waitingPeers: new Map(),
       waitingRoomEnabled: false,
+      roomLocked: false,
+      studentChatEnabled: true,
+      blackboardRestricted: false,
       pinnedParticipantId: null,
       breakoutRooms: [],
       chalkHistory: new Map([['main', []]]),
@@ -153,6 +179,19 @@ function getOrCreateRoom(code: string): RoomState {
     room.emptyRoomTimer = null;
   }
   return room;
+}
+
+function computeCanUseBlackboard(
+  room: RoomState,
+  clientId: string,
+  isHost: boolean,
+  isCohost: boolean,
+): boolean {
+  if (isHost || isCohost) return true;
+  if (room.blackboardOverrides.has(clientId)) {
+    return Boolean(room.blackboardOverrides.get(clientId));
+  }
+  return !room.blackboardRestricted;
 }
 
 function sendToPeer(ws: WebSocket, message: ServerWsMessage): void {
@@ -222,12 +261,17 @@ function admitPeerIntoRoom(
     type: 'room:joined',
     selfId: peerId,
     roomCode: room.code,
+    hallTitle: room.title,
+    isPublic: room.isPublic,
     maxCapacity: MAX_ROOM_CAPACITY,
     participants: listParticipants(room),
     breakoutRooms: room.breakoutRooms,
     pinnedParticipantId: room.pinnedParticipantId,
     waitingRoomEnabled: room.waitingRoomEnabled,
     waitingGuests: canManageWaitingRoom(participant) ? listWaitingGuests(room) : [],
+    roomLocked: room.roomLocked,
+    studentChatEnabled: room.studentChatEnabled,
+    blackboardRestricted: room.blackboardRestricted,
     chalkHistory: room.chalkHistory.get('main') ?? [],
     chatHistory: room.chatHistory.get('main') ?? [],
   });
@@ -289,7 +333,7 @@ function removePeerFromRoom(
   room.peers.delete(peerId);
 
   if (room.peers.size === 0) {
-    if (isIntentionalLeave) {
+    if (isIntentionalLeave && departing.participant.isHost) {
       if (room.emptyRoomTimer) {
         clearTimeout(room.emptyRoomTimer);
         room.emptyRoomTimer = null;
@@ -297,14 +341,14 @@ function removePeerFromRoom(
       for (const waiting of room.waitingPeers.values()) {
         sendToPeer(waiting.ws, {
           type: 'room:declined',
-          message: 'The host ended the lecture session.',
+          message: 'The professor left and closed the waiting foyer.',
         });
       }
       rooms.delete(roomCode);
       return;
     }
 
-    // Transient disconnect when solo: hold room & host reservation briefly so reconnect/refresh keeps host
+    // Hold room briefly on transient disconnect or while waiting for professor to join/return
     if (!room.emptyRoomTimer) {
       room.emptyRoomTimer = setTimeout(() => {
         const current = rooms.get(roomCode);
@@ -312,7 +356,7 @@ function removePeerFromRoom(
           for (const waiting of current.waitingPeers.values()) {
             sendToPeer(waiting.ws, {
               type: 'room:declined',
-              message: 'The host ended the lecture session.',
+              message: 'The lecture hall closed after inactivity.',
             });
           }
           rooms.delete(roomCode);
@@ -327,31 +371,13 @@ function removePeerFromRoom(
     broadcastRoom(room, { type: 'host:pinned', participantId: null });
   }
 
-  let newHostId: string | null = null;
-  if (departing.participant.isHost && isIntentionalLeave) {
-    // Only transfer host if the host intentionally left the lecture hall
-    const peersList = Array.from(room.peers.values());
-    const nextPeer =
-      peersList.find((p) => Boolean(p.participant.isCohost)) ?? peersList[0];
-    if (nextPeer) {
-      nextPeer.participant.isHost = true;
-      nextPeer.participant.isCohost = false;
-      room.hostClientId = nextPeer.clientId;
-      room.cohostClientIds.delete(nextPeer.clientId);
-      newHostId = nextPeer.participant.id;
-    }
-  }
-
+  // Never auto-promote a student to Host if the professor leaves temporarily
   broadcastRoom(room, {
     type: 'user:left',
     participantId: peerId,
     name: departing.participant.name,
-    newHostId,
+    newHostId: null,
   });
-
-  if (newHostId) {
-    broadcastWaitingRoomState(room);
-  }
 }
 
 async function startServer() {
@@ -453,19 +479,44 @@ self.addEventListener('activate', (event) => {
     res.json({ ok: true, verificationToken: token, expiresAt: passExpiresAt });
   });
 
+  app.get('/api/halls', (_req, res) => {
+    const halls: PublicHallListing[] = [];
+    for (const room of rooms.values()) {
+      if (!room.isPublic || room.peers.size === 0) continue;
+      halls.push({
+        roomCode: room.code,
+        title: room.title,
+        hostName: room.hostName || 'Educator',
+        hostAffiliation: room.hostAffiliation,
+        participantCount: room.peers.size,
+        maxCapacity: MAX_ROOM_CAPACITY,
+        roomLocked: room.roomLocked,
+        waitingRoomEnabled: room.waitingRoomEnabled,
+        createdAt: room.createdAt,
+      });
+    }
+    halls.sort((a, b) => b.participantCount - a.participantCount || b.createdAt - a.createdAt);
+    res.json({ halls, maxCapacity: MAX_ROOM_CAPACITY });
+  });
+
   app.get('/api/rooms/:code', (req, res) => {
     const code = String(req.params.code || '').trim().toLowerCase();
     if (!ROOM_CODE_REGEX.test(code)) {
-      res.status(400).json({ error: 'Invalid room code format.' });
+      res.status(400).json({ error: 'Invalid invitation code format.' });
       return;
     }
     const room = rooms.get(code);
     res.json({
       roomCode: code,
       exists: Boolean(room),
+      title: room ? room.title : null,
+      hostName: room ? room.hostName : null,
+      isPublic: Boolean(room?.isPublic),
       participantCount: room ? room.peers.size : 0,
       maxCapacity: MAX_ROOM_CAPACITY,
       breakoutCount: room ? room.breakoutRooms.length : 0,
+      hasHost: Boolean(room && room.hostClientId),
+      roomLocked: Boolean(room?.roomLocked),
     });
   });
 
@@ -580,10 +631,43 @@ self.addEventListener('activate', (event) => {
             ? msg.clientSessionId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
             : '';
         const clientId = rawClientId || crypto.randomUUID();
+        const requestedRole = msg.role === 'professor' ? 'professor' : 'student';
+
+        if (requestedRole === 'student') {
+          const existingRoom = rooms.get(roomCode);
+          if (!existingRoom || !existingRoom.hostClientId) {
+            sendToPeer(ws, {
+              type: 'room:error',
+              code: 'UNAUTHORIZED',
+              message:
+                'Codes are exclusive to professors. Ask your professor for an active invitation code or join an Open Main Hall.',
+            });
+            return;
+          }
+        }
 
         const room = getOrCreateRoom(roomCode);
 
-        // Clean up any stale socket belonging to the exact same clientSessionId before capacity check
+        if (room.bannedClientIds.has(clientId)) {
+          sendToPeer(ws, {
+            type: 'room:error',
+            code: 'REMOVED',
+            message: 'You were removed from this lecture hall by the professor and cannot rejoin.',
+          });
+          return;
+        }
+
+        if (requestedRole === 'professor' && room.hostClientId && room.hostClientId !== clientId) {
+          sendToPeer(ws, {
+            type: 'room:error',
+            code: 'HOST_EXISTS',
+            message:
+              'This lecture hall already has a professor. Please join from the Student tab.',
+          });
+          return;
+        }
+
+        // Clean up any stale socket belonging to the exact same clientSessionId before capacity/lock checks
         for (const [existingPeerId, existingPeer] of room.peers.entries()) {
           if (existingPeer.clientId === clientId) {
             room.peers.delete(existingPeerId);
@@ -605,23 +689,48 @@ self.addEventListener('activate', (event) => {
           sendToPeer(ws, {
             type: 'room:error',
             code: 'ROOM_FULL',
-            message: `This lecture hall is at its ${MAX_ROOM_CAPACITY}-seat capacity.`,
+            message: `This Main Hall is at its ${MAX_ROOM_CAPACITY}-seat capacity (101 students + professor).`,
           });
           return;
         }
 
-        if (!room.hostClientId) {
+        let isHost = false;
+        if (requestedRole === 'professor') {
           room.hostClientId = clientId;
+          room.cohostClientIds.delete(clientId);
+          room.hostName = name;
+          const cleanTitle = sanitizeShortField(msg.title, 72);
+          if (cleanTitle) {
+            room.title = cleanTitle;
+          } else if (room.title === 'Main Hall') {
+            room.title = `${name}'s Main Hall`;
+          }
+          if (typeof msg.isPublic === 'boolean') {
+            room.isPublic = msg.isPublic;
+          }
+          const cleanAff = sanitizeShortField(msg.hostAffiliation, 56);
+          if (cleanAff) {
+            room.hostAffiliation = cleanAff;
+          }
+          isHost = true;
+        }
+        const isCohost = !isHost && room.cohostClientIds.has(clientId);
+
+        if (room.roomLocked && !isHost && !isCohost) {
+          sendToPeer(ws, {
+            type: 'room:error',
+            code: 'ROOM_LOCKED',
+            message: 'This Main Hall is currently locked by the professor.',
+          });
+          return;
         }
 
         const peerId = crypto.randomUUID();
-        const isHost = clientId === room.hostClientId;
-        const isCohost = !isHost && room.cohostClientIds.has(clientId);
         const filter: CameraFilterId = VALID_FILTERS.has(msg.filter) ? msg.filter : 'natural';
         const publicKeyJwk =
           msg.publicKeyJwk && typeof msg.publicKeyJwk === 'object' ? msg.publicKeyJwk : null;
 
-        // Host and Co-Hosts always bypass the waiting foyer when reconnecting
+        // Professor and appointed TAs/Co-Hosts always bypass the waiting foyer
         if (!isHost && !isCohost && room.waitingRoomEnabled) {
           const guest: WaitingGuest = {
             id: peerId,
@@ -664,6 +773,7 @@ self.addEventListener('activate', (event) => {
           initials: makeInitials(name),
           isHost,
           isCohost,
+          canUseBlackboard: computeCanUseBlackboard(room, clientId, isHost, isCohost),
           micOn: Boolean(msg.micOn),
           camOn: Boolean(msg.camOn),
           screenSharing: false,
@@ -752,6 +862,13 @@ self.addEventListener('activate', (event) => {
         }
 
         case 'chat:send': {
+          if (
+            !room.studentChatEnabled &&
+            !currentPeer.participant.isHost &&
+            !currentPeer.participant.isCohost
+          ) {
+            return;
+          }
           if (!isValidEnvelope(msg.envelope)) return;
           const scopeId = currentPeer.participant.breakoutRoomId ?? 'main';
           const list = room.chatHistory.get(scopeId) ?? [];
@@ -769,6 +886,13 @@ self.addEventListener('activate', (event) => {
         }
 
         case 'dm:send': {
+          if (
+            !room.studentChatEnabled &&
+            !currentPeer.participant.isHost &&
+            !currentPeer.participant.isCohost
+          ) {
+            return;
+          }
           if (
             typeof msg.recipientId !== 'string' ||
             msg.recipientId === activePeerId ||
@@ -789,6 +913,7 @@ self.addEventListener('activate', (event) => {
         }
 
         case 'chalk:send': {
+          if (!currentPeer.participant.canUseBlackboard) return;
           if (!isValidEnvelope(msg.envelope)) return;
           const scopeId = currentPeer.participant.breakoutRoomId ?? 'main';
           const list = room.chalkHistory.get(scopeId) ?? [];
@@ -1028,6 +1153,12 @@ self.addEventListener('activate', (event) => {
           } else {
             room.cohostClientIds.delete(targetPeer.clientId);
           }
+          targetPeer.participant.canUseBlackboard = computeCanUseBlackboard(
+            room,
+            targetPeer.clientId,
+            false,
+            nextCohost,
+          );
 
           broadcastRoom(room, {
             type: 'participant:updated',
@@ -1083,12 +1214,14 @@ self.addEventListener('activate', (event) => {
             }
 
             room.waitingPeers.delete(waiting.guest.id);
+            const isCohost = room.cohostClientIds.has(waiting.clientId);
             const participant: Participant = {
               id: waiting.guest.id,
               name: waiting.guest.name,
               initials: waiting.guest.initials,
               isHost: false,
-              isCohost: room.cohostClientIds.has(waiting.clientId),
+              isCohost,
+              canUseBlackboard: computeCanUseBlackboard(room, waiting.clientId, false, isCohost),
               micOn: waiting.guest.micOn,
               camOn: waiting.guest.camOn,
               screenSharing: false,
@@ -1120,9 +1253,176 @@ self.addEventListener('activate', (event) => {
           room.waitingPeers.delete(msg.guestId);
           sendToPeer(waiting.ws, {
             type: 'room:declined',
-            message: 'The host or co-host declined admission to this lecture hall.',
+            message: 'The professor or teaching assistant declined admission to this lecture hall.',
           });
           broadcastWaitingRoomState(room);
+          break;
+        }
+
+        case 'host:remove-participant': {
+          if (!currentPeer.participant.isHost) return;
+          if (typeof msg.participantId !== 'string' || msg.participantId === activePeerId) return;
+          const targetPeer = room.peers.get(msg.participantId);
+          if (!targetPeer || targetPeer.participant.isHost) return;
+
+          room.peers.delete(msg.participantId);
+          room.bannedClientIds.add(targetPeer.clientId);
+          room.cohostClientIds.delete(targetPeer.clientId);
+          room.blackboardOverrides.delete(targetPeer.clientId);
+
+          if (room.pinnedParticipantId === msg.participantId) {
+            room.pinnedParticipantId = null;
+            broadcastRoom(room, { type: 'host:pinned', participantId: null });
+          }
+
+          sendToPeer(targetPeer.ws, {
+            type: 'room:kicked',
+            message: 'You were removed from the lecture hall by the professor.',
+          });
+          setTimeout(() => {
+            if (targetPeer.ws.readyState === WebSocket.OPEN) {
+              targetPeer.ws.close(4003, 'Removed by professor');
+            }
+          }, 150);
+
+          broadcastRoom(room, {
+            type: 'user:left',
+            participantId: msg.participantId,
+            name: targetPeer.participant.name,
+            newHostId: null,
+          });
+          break;
+        }
+
+        case 'host:toggle-lock': {
+          if (!currentPeer.participant.isHost) return;
+          room.roomLocked = Boolean(msg.locked);
+          broadcastRoom(room, {
+            type: 'room:controls-updated',
+            roomLocked: room.roomLocked,
+            studentChatEnabled: room.studentChatEnabled,
+            blackboardRestricted: room.blackboardRestricted,
+            notice: room.roomLocked
+              ? `${currentPeer.participant.name} locked the Main Hall.`
+              : `${currentPeer.participant.name} unlocked the Main Hall.`,
+          });
+          break;
+        }
+
+        case 'host:toggle-student-chat': {
+          if (!currentPeer.participant.isHost) return;
+          room.studentChatEnabled = Boolean(msg.enabled);
+          broadcastRoom(room, {
+            type: 'room:controls-updated',
+            roomLocked: room.roomLocked,
+            studentChatEnabled: room.studentChatEnabled,
+            blackboardRestricted: room.blackboardRestricted,
+            notice: room.studentChatEnabled
+              ? 'Student chat enabled by the professor.'
+              : 'Student chat paused by the professor.',
+          });
+          break;
+        }
+
+        case 'host:toggle-blackboard-access': {
+          if (!currentPeer.participant.isHost) return;
+          room.blackboardRestricted = Boolean(msg.restricted);
+          room.blackboardOverrides.clear();
+
+          for (const peer of room.peers.values()) {
+            const nextCanDraw = computeCanUseBlackboard(
+              room,
+              peer.clientId,
+              peer.participant.isHost,
+              Boolean(peer.participant.isCohost),
+            );
+            if (peer.participant.canUseBlackboard !== nextCanDraw) {
+              peer.participant.canUseBlackboard = nextCanDraw;
+              broadcastRoom(room, {
+                type: 'participant:updated',
+                participant: peer.participant,
+              });
+            }
+          }
+
+          broadcastRoom(room, {
+            type: 'room:controls-updated',
+            roomLocked: room.roomLocked,
+            studentChatEnabled: room.studentChatEnabled,
+            blackboardRestricted: room.blackboardRestricted,
+            notice: room.blackboardRestricted
+              ? 'Blackboard set to Professor & TAs only.'
+              : 'Blackboard opened to all students.',
+          });
+          break;
+        }
+
+        case 'host:set-participant-blackboard': {
+          if (!currentPeer.participant.isHost) return;
+          if (typeof msg.participantId !== 'string' || msg.participantId === activePeerId) return;
+          const targetPeer = room.peers.get(msg.participantId);
+          if (!targetPeer || targetPeer.participant.isHost || targetPeer.participant.isCohost) {
+            return;
+          }
+
+          const nextCanDraw = Boolean(msg.canDraw);
+          room.blackboardOverrides.set(targetPeer.clientId, nextCanDraw);
+          targetPeer.participant.canUseBlackboard = nextCanDraw;
+
+          broadcastRoom(room, {
+            type: 'participant:updated',
+            participant: targetPeer.participant,
+          });
+          sendToPeer(targetPeer.ws, {
+            type: 'room:controls-updated',
+            roomLocked: room.roomLocked,
+            studentChatEnabled: room.studentChatEnabled,
+            blackboardRestricted: room.blackboardRestricted,
+            notice: nextCanDraw
+              ? `${currentPeer.participant.name} allowed you to draw on the blackboard.`
+              : `${currentPeer.participant.name} paused your blackboard access.`,
+          });
+          break;
+        }
+
+        case 'host:end-session': {
+          if (!currentPeer.participant.isHost) return;
+          if (room.emptyRoomTimer) {
+            clearTimeout(room.emptyRoomTimer);
+            room.emptyRoomTimer = null;
+          }
+
+          const endMessage = `${currentPeer.participant.name} ended the lecture session for everyone.`;
+          const socketsToClose: WebSocket[] = [];
+
+          for (const peer of room.peers.values()) {
+            sendToPeer(peer.ws, {
+              type: 'room:ended',
+              message: endMessage,
+            });
+            socketsToClose.push(peer.ws);
+          }
+          for (const waiting of room.waitingPeers.values()) {
+            sendToPeer(waiting.ws, {
+              type: 'room:ended',
+              message: endMessage,
+            });
+            socketsToClose.push(waiting.ws);
+          }
+
+          rooms.delete(room.code);
+          activeRoomCode = null;
+          activePeerId = null;
+          waitingGuestId = null;
+          intentionalLeave = true;
+
+          setTimeout(() => {
+            for (const s of socketsToClose) {
+              if (s.readyState === WebSocket.OPEN) {
+                s.close(4000, 'Session ended');
+              }
+            }
+          }, 150);
           break;
         }
       }

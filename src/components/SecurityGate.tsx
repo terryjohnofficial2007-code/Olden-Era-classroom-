@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { playMechanicalClick } from '../utils/sound';
+import { ThemeMode, ThemeToggle } from './ThemeToggle';
 
 interface ChallengePayload {
   challengeId: string;
@@ -12,6 +13,8 @@ interface ChallengePayload {
 
 interface SecurityGateProps {
   onVerified: (verificationToken: string) => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 function bytesToHex(buffer: ArrayBuffer): string {
@@ -48,7 +51,11 @@ async function solveProofOfWork(
   return null;
 }
 
-export const SecurityGate: React.FC<SecurityGateProps> = ({ onVerified }) => {
+export const SecurityGate: React.FC<SecurityGateProps> = ({
+  onVerified,
+  theme,
+  onToggleTheme,
+}) => {
   const [stage, setStage] = useState<'checking' | 'ready' | 'submitting' | 'verified' | 'error'>(
     'checking',
   );
@@ -151,53 +158,45 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onVerified }) => {
   }, [stage, challenge, solution, onVerified]);
 
   return (
-    <div className="min-h-screen bg-[#141715] vintage-grain text-[#F4EFE6] flex flex-col justify-between p-6 sm:p-10">
-      <div />
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col justify-between p-6 sm:p-10 transition-colors">
+      <div className="max-w-md w-full mx-auto flex justify-end">
+        <ThemeToggle theme={theme} onToggle={onToggleTheme} showLabel />
+      </div>
 
-      <main className="max-w-lg w-full mx-auto space-y-6">
-        <div className="space-y-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#23201B] border border-[#D4943A]/40 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5 text-[#E8AE58]" />
-            </div>
+      <main className="max-w-md w-full mx-auto space-y-6">
+        <div className="space-y-2.5">
             <span
-              className="text-2xl sm:text-3xl font-semibold text-[#F4EFE6] tracking-tight"
+              className="block text-2xl font-semibold text-[var(--text-primary)] tracking-tight"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              Olden era
+              Olden Era
             </span>
-          </div>
 
-          <h1
-            className="text-xl sm:text-2xl font-semibold text-[#F4EFE6]"
-            style={{ fontFamily: 'var(--font-display)' }}
-          >
-            Performing security verification
-          </h1>
+            <h1 className="text-lg font-medium text-[var(--text-primary)]">
+              Quick browser check
+            </h1>
 
-          <p className="text-sm text-[#B7B0A2] leading-relaxed">
-            Olden era uses an automated security check to protect lecture halls against malicious
-            bots. This screen confirms you are human before allowing entry.
-          </p>
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+              Confirm you’re a person before entering the Academy.
+            </p>
         </div>
 
-        {/* Turnstile-inspired Verification Box */}
-        <div className="bg-[#1C211E] border border-[#D4943A]/30 rounded-2xl p-4 sm:p-5 shadow-xl flex items-center justify-between gap-4">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl p-4 sm:p-5 flex items-center justify-between gap-4 shadow-sm">
           <div className="flex items-center gap-3.5 min-w-0">
             {stage === 'checking' || stage === 'submitting' ? (
-              <div className="w-8 h-8 rounded-lg bg-[#23201B] border border-[#D4943A]/30 flex items-center justify-center shrink-0">
-                <Loader2 className="w-5 h-5 text-[#E8AE58] animate-spin" />
+              <div className="w-7 h-7 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center shrink-0">
+                <Loader2 className="w-4 h-4 text-[var(--accent-text)] animate-spin" />
               </div>
             ) : stage === 'verified' ? (
-              <div className="w-8 h-8 rounded-lg bg-[#2D7A4D] text-white flex items-center justify-center shrink-0">
-                <Check className="w-5 h-5 stroke-[2.5]" />
+              <div className="w-7 h-7 rounded-md bg-[#2D7A4D] text-white flex items-center justify-center shrink-0">
+                <Check className="w-4 h-4 stroke-[2.5]" />
               </div>
             ) : stage === 'ready' ? (
               <button
                 type="button"
                 onClick={handleConfirmHuman}
-                aria-label="Verify you are human"
-                className="w-8 h-8 rounded-lg bg-[#141715] border-2 border-[#D4943A]/70 hover:border-[#E8AE58] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                aria-label="Confirm you are human"
+                className="w-7 h-7 rounded-md bg-[var(--bg-input)] border-2 border-[var(--border-hover)] hover:border-[var(--accent)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
               />
             ) : (
               <button
@@ -207,7 +206,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onVerified }) => {
                   setRetrySeed((s) => s + 1);
                 }}
                 aria-label="Retry verification"
-                className="w-8 h-8 rounded-lg bg-[#C84B31]/20 border border-[#C84B31]/50 text-[#F28B76] flex items-center justify-center shrink-0 cursor-pointer"
+                className="w-7 h-7 rounded-md bg-[var(--danger-soft)] border border-[var(--danger)]/45 text-[var(--danger-text)] flex items-center justify-center shrink-0 cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
@@ -215,53 +214,48 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onVerified }) => {
 
             <div className="min-w-0">
               {stage === 'checking' && (
-                <div className="text-sm font-medium text-[#F4EFE6]">Verifying...</div>
+                <div className="text-sm font-medium text-[var(--text-primary)]">
+                  Checking browser…
+                </div>
               )}
               {stage === 'ready' && (
                 <button
                   type="button"
                   onClick={handleConfirmHuman}
-                  className="text-sm font-medium text-[#F4EFE6] hover:text-[#E8AE58] text-left cursor-pointer"
+                  className="text-sm font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)] text-left cursor-pointer"
                 >
-                  Verify you are human
+                  I’m human
                 </button>
               )}
               {stage === 'submitting' && (
-                <div className="text-sm font-medium text-[#F4EFE6]">Confirming pass...</div>
+                <div className="text-sm font-medium text-[var(--text-primary)]">
+                  Opening lobby…
+                </div>
               )}
               {stage === 'verified' && (
-                <div className="text-sm font-semibold text-[#82C99E]">Success! Verified</div>
+                <div className="text-sm font-medium text-[var(--success-text)]">Verified</div>
               )}
               {stage === 'error' && (
-                <div className="text-xs text-[#F28B76]">
+                <div className="text-xs text-[var(--danger-text)]">
                   {errorMessage ?? 'Verification failed. Tap to retry.'}
                 </div>
               )}
             </div>
           </div>
 
-          <div className="text-right shrink-0 space-y-0.5">
-            <div className="flex items-center justify-end gap-1.5 text-xs font-semibold text-[#E8AE58]">
-              <ShieldCheck className="w-4 h-4" />
-              <span>HallGuard</span>
-            </div>
-            <div className="text-[10px] text-[#B7B0A2]">PoW · E2EE Ready</div>
-          </div>
+          <ShieldCheck className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
         </div>
 
-        {stage === 'ready' && (
-          <p className="text-xs text-[#B7B0A2]">
-            Click the verification box above to confirm your browser and continue to the lobby.
-          </p>
-        )}
-      </main>
+            {stage === 'ready' && (
+              <p className="text-xs text-[var(--text-secondary)]">
+                Click the box above to enter Olden Era.
+              </p>
+            )}
+          </main>
 
-      <footer className="max-w-lg w-full mx-auto pt-8 border-t border-[#D4943A]/15 text-center text-[11px] text-[#7E786D] space-y-1">
-        <div className="font-mono">
-          Check ID: {challenge?.challengeId ?? 'initializing'}
-        </div>
-        <div>Performance &amp; Bot Protection · Olden era Lecture Hall</div>
-      </footer>
+          <footer className="max-w-md w-full mx-auto pt-6 text-center text-xs text-[var(--text-muted)]">
+            Olden Era · Where AI Meets the Art of Learning
+          </footer>
     </div>
   );
 };

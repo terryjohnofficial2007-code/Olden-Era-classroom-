@@ -30,6 +30,7 @@ import { useFilteredStream } from '../hooks/useFilteredStream';
 import {
   CAMERA_FILTERS,
   CameraFilterId,
+  ClassroomRole,
   DrawerTab,
   StageViewMode,
 } from '../types/classroom';
@@ -41,31 +42,45 @@ import {
 import { ChalkboardPanel } from './ChalkboardPanel';
 import { LectureDrawers } from './LectureDrawers';
 import { RemoteAudioSink } from './RemoteAudioSink';
+import { ThemeMode, ThemeToggle } from './ThemeToggle';
 import { VideoTile } from './VideoTile';
 import { AUDIO_CAPTURE_CONSTRAINTS, VIDEO_CAPTURE_CONSTRAINTS } from '../utils/media';
 
 interface ClassroomViewProps {
   roomCode: string;
   userName: string;
+  role: ClassroomRole;
+  hallTitle?: string;
+  isPublic?: boolean;
+  hostAffiliation?: string;
   initialMicOn: boolean;
   initialCamOn: boolean;
   initialFilter: CameraFilterId;
   rawStream: MediaStream | null;
   verificationToken: string;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   onVerificationExpired?: () => void;
   onLeave: () => void;
 }
 
 const REACTION_EMOJIS = ['👏', '💡', '❤️', '🎓', '👍', '🔥', '📝', '✨'];
+const MAX_SPOTLIGHT_STRIP_TILES = 12;
 
 export const ClassroomView: React.FC<ClassroomViewProps> = ({
   roomCode,
   userName,
+  role,
+  hallTitle,
+  isPublic = false,
+  hostAffiliation,
   initialMicOn,
   initialCamOn,
   initialFilter,
   rawStream,
   verificationToken,
+  theme,
+  onToggleTheme,
   onVerificationExpired,
   onLeave,
 }) => {
@@ -89,6 +104,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
   const [shareStatusNote, setShareStatusNote] = useState<string | null>(null);
   const [copiedRoomLink, setCopiedRoomLink] = useState(false);
   const [activeRawStream, setActiveRawStream] = useState<MediaStream | null>(rawStream);
+  const [visiblePeerIds, setVisiblePeerIds] = useState<string[]>([]);
 
   const rawStreamRef = useRef<MediaStream | null>(activeRawStream);
   rawStreamRef.current = activeRawStream;
@@ -206,12 +222,17 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
   const session = useClassroomSession({
     roomCode,
     userName,
+    role,
+    hallTitle,
+    isPublic,
+    hostAffiliation,
     initialMicOn,
     initialCamOn,
     initialFilter,
     localAudioTrack,
     localVideoTrack: camOn ? filteredVideoTrack : null,
     screenVideoTrack,
+    visiblePeerIds,
     openDmPeerId: drawerTab === 'chat' ? activeDmPeerId : null,
     isRoomChatOpen: drawerTab === 'chat' && activeDmPeerId === null,
     verificationToken,
@@ -477,7 +498,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
     const img = new Image();
     img.onload = () => {
       const drawSlide = () => {
-        ctx.fillStyle = '#141715';
+        ctx.fillStyle = '#131417';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         const pad = 28;
         const maxW = canvas.width - pad * 2;
@@ -623,12 +644,20 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
   ]);
 
   const otherStripParticipants = useMemo(
-    () =>
-      scopeParticipants.filter((p) => p.id !== spotlightParticipant?.id),
+    () => scopeParticipants.filter((p) => p.id !== spotlightParticipant?.id),
     [scopeParticipants, spotlightParticipant],
   );
 
-  // Pagination for 56-seat gallery (16 per page on desktop, 6 per page on narrow screens)
+  const visibleStripParticipants = useMemo(
+    () => otherStripParticipants.slice(0, MAX_SPOTLIGHT_STRIP_TILES),
+    [otherStripParticipants],
+  );
+  const hiddenStripCount = Math.max(
+    0,
+    otherStripParticipants.length - visibleStripParticipants.length,
+  );
+
+  // Pagination for 102-seat gallery (16 per page)
   const seatsPerPage = 16;
   const totalGalleryPages = Math.max(1, Math.ceil(scopeParticipants.length / seatsPerPage));
   const clampedPage = Math.min(galleryPage, totalGalleryPages - 1);
@@ -636,6 +665,27 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
     clampedPage * seatsPerPage,
     clampedPage * seatsPerPage + seatsPerPage,
   );
+
+  useEffect(() => {
+    const nextIds =
+      stageMode === 'gallery'
+        ? pagedParticipants.map((p) => p.id)
+        : stageMode === 'chalkboard'
+        ? spotlightParticipant
+          ? [spotlightParticipant.id]
+          : []
+        : [
+            ...(spotlightParticipant ? [spotlightParticipant.id] : []),
+            ...visibleStripParticipants.map((p) => p.id),
+          ];
+    const filtered = nextIds.filter((id) => id !== session.selfId);
+    setVisiblePeerIds((prev) => {
+      if (prev.length === filtered.length && prev.every((id, idx) => id === filtered[idx])) {
+        return prev;
+      }
+      return filtered;
+    });
+  }, [stageMode, pagedParticipants, spotlightParticipant, visibleStripParticipants, session.selfId]);
 
   const selfHandRaised = Boolean(session.selfParticipant?.handRaisedAt !== null);
   const activeScopeName =
@@ -651,35 +701,38 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
     return session.remoteStreams.get(participantId) ?? null;
   };
 
+  const canDrawOnBlackboard = Boolean(
+    session.selfParticipant?.isHost ||
+      session.selfParticipant?.isCohost ||
+      (session.selfParticipant?.canUseBlackboard ?? !session.blackboardRestricted),
+  );
+
   if (session.status === 'waiting') {
     return (
-      <div className="min-h-screen bg-[#141715] vintage-grain text-[#F4EFE6] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#1C211E] border border-[#D4943A]/30 rounded-2xl p-7 text-center space-y-5">
-          <div className="w-14 h-14 rounded-full bg-[#23201B] border border-[#D4943A]/40 flex items-center justify-center mx-auto">
-            <DoorClosed className="w-6 h-6 text-[#E8AE58]" />
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl p-7 text-center space-y-5 shadow-sm">
+          <div className="w-14 h-14 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center mx-auto">
+            <DoorClosed className="w-6 h-6 text-[var(--accent-text)]" />
           </div>
           <div className="space-y-2">
-            <h2
-              className="text-2xl font-semibold text-[#F4EFE6]"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              Waiting in the Lecture Foyer
+            <h2 className="text-2xl font-semibold text-[var(--text-primary)]">
+              Waiting for the educator
             </h2>
-            <p className="text-sm text-[#B7B0A2] leading-relaxed">
-              The host for room <span className="font-mono text-[#E8AE58]">{roomCode}</span> has
-              enabled the waiting foyer. You will enter the hall as soon as you are admitted.
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+              Main Hall <span className="font-mono text-[var(--accent-text)]">{roomCode}</span> has a
+              waiting room enabled. You&apos;ll enter as soon as you&apos;re admitted.
             </p>
           </div>
-          <div className="text-xs text-[#B7B0A2] flex items-center justify-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-[#D4943A]" />
-            <span>Signed in as {userName}</span>
+          <div className="text-xs text-[var(--text-secondary)] flex items-center justify-center gap-2">
+            <Lock className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+            <span>Joining as {userName}</span>
           </div>
           <button
             type="button"
             onClick={handleLeaveCall}
-            className="min-h-[44px] px-5 rounded-xl bg-[#23201B] border border-[#D4943A]/25 hover:border-[#E8AE58] text-[#F4EFE6] font-medium text-sm cursor-pointer"
+            className="min-h-[44px] px-5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] text-[var(--text-primary)] font-medium text-sm cursor-pointer"
           >
-            Leave Foyer
+            Leave
           </button>
         </div>
       </div>
@@ -687,24 +740,32 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
   }
 
   if (session.status === 'error') {
+    const errorTitle =
+      session.terminalReason === 'ended'
+        ? 'Main Hall Session Ended'
+        : session.terminalReason === 'kicked' || session.terminalReason === 'removed'
+        ? 'Removed from Main Hall'
+        : session.terminalReason === 'locked'
+        ? 'Main Hall is Locked'
+        : session.terminalReason === 'host-exists'
+        ? 'Educator Already Hosting'
+        : session.terminalReason === 'declined'
+        ? 'Admission Declined'
+        : 'Unable to Join Main Hall';
+
     return (
-      <div className="min-h-screen bg-[#141715] text-[#F4EFE6] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#1C211E] border border-[#C84B31]/40 rounded-2xl p-6 text-center space-y-4">
-          <h2
-            className="text-xl font-semibold text-[#F4EFE6]"
-            style={{ fontFamily: 'var(--font-display)' }}
-          >
-            Unable to Enter Lecture Hall
-          </h2>
-          <p className="text-sm text-[#B7B0A2]">
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--danger)]/35 rounded-2xl p-6 text-center space-y-4 shadow-sm">
+          <h2 className="text-xl font-semibold text-[var(--text-primary)]">{errorTitle}</h2>
+          <p className="text-sm text-[var(--text-secondary)]">
             {session.errorMessage ?? 'Connection interrupted.'}
           </p>
           <button
             type="button"
             onClick={onLeave}
-            className="min-h-[44px] px-5 rounded-xl bg-[#D4943A] text-[#141715] font-semibold text-sm cursor-pointer"
+            className="min-h-[44px] px-5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] font-semibold text-sm cursor-pointer"
           >
-            Return to Lobby
+            Back to Lobby
           </button>
         </div>
       </div>
@@ -712,49 +773,64 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
   }
 
   return (
-    <div className="h-screen bg-[#141715] vintage-grain text-[#F4EFE6] flex flex-col overflow-hidden">
+    <div className="h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
       <RemoteAudioSink remoteStreams={session.remoteStreams} />
-      {/* Compact Top Lecture Bar */}
-      <header className="h-14 px-3 sm:px-6 border-b border-[#D4943A]/15 bg-[#181B19] flex items-center justify-between gap-3 shrink-0 z-30">
+      {/* Compact Top Main Hall Bar */}
+      <header className="h-14 px-3 sm:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-header)] flex items-center justify-between gap-3 shrink-0 z-30">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={handleLeaveCall}
-            aria-label="Leave lecture hall"
-            className="min-w-[40px] min-h-[40px] rounded-xl text-[#B7B0A2] hover:text-[#F4EFE6] hover:bg-[#23201B] flex items-center justify-center shrink-0 cursor-pointer"
+            aria-label="Leave Main Hall"
+            className="min-w-[40px] min-h-[40px] rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <span
-            className="hidden sm:inline text-lg font-semibold text-[#F4EFE6] whitespace-nowrap shrink-0"
+            className="hidden sm:inline text-base font-semibold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0"
             style={{ fontFamily: 'var(--font-display)' }}
           >
-            Olden era
+            Olden Era
           </span>
 
-          <button
-            type="button"
-            onClick={handleCopyCode}
-            title="Copy room code"
-            className="min-h-[36px] px-2.5 rounded-lg bg-[#23201B] border border-[#D4943A]/25 hover:border-[#E8AE58] text-xs font-mono text-[#F4EFE6] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <span>{roomCode}</span>
-            {copiedCode ? (
-              <Check className="w-3.5 h-3.5 text-[#E8AE58]" />
-            ) : (
-              <Copy className="w-3.5 h-3.5 text-[#B7B0A2]" />
-            )}
-          </button>
+          {session.selfParticipant?.isHost && (
+            <button
+              type="button"
+              onClick={handleCopyCode}
+              title="Copy invitation code"
+              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] text-xs font-mono text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>{roomCode}</span>
+              {copiedCode ? (
+                <Check className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              )}
+            </button>
+          )}
 
-          {activeScopeName && (
-            <span className="text-xs font-medium text-[#E8AE58] truncate hidden md:inline">
+          {session.roomLocked && (
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--danger-soft)] border border-[var(--danger)]/40 text-[11px] font-medium text-[var(--danger-text)] whitespace-nowrap shrink-0">
+              <Lock className="w-3 h-3" />
+              <span className="hidden sm:inline">Locked</span>
+            </span>
+          )}
+
+          {activeScopeName ? (
+            <span className="text-xs font-medium text-[var(--accent-text)] truncate hidden md:inline">
               · {activeScopeName}
+            </span>
+          ) : (
+            <span className="text-xs text-[var(--text-secondary)] truncate hidden lg:inline">
+              · {session.hallTitle}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+
           {/* Gallery / Spotlight toggle */}
           <button
             type="button"
@@ -762,36 +838,36 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
               playMechanicalClick('on');
               setStageMode((prev) => (prev === 'gallery' ? 'spotlight' : 'gallery'));
             }}
-            aria-label="Toggle 56-seat gallery view"
+            aria-label="Toggle gallery view"
             className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               stageMode === 'gallery'
-                ? 'bg-[#D4943A] text-[#141715] border-[#D4943A]'
-                : 'bg-[#23201B] text-[#F4EFE6] border-[#D4943A]/20 hover:border-[#E8AE58]'
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)]'
+                : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--border-hover)]'
             }`}
           >
             <LayoutGrid className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">
-              {stageMode === 'gallery' ? 'Spotlight' : '56-Seat Grid'}
+              {stageMode === 'gallery' ? 'Spotlight' : 'Grid'}
             </span>
           </button>
 
-          {/* E2EE Shield */}
+          {/* Privacy Shield */}
           <button
             type="button"
             onClick={() => {
               playMechanicalClick('on');
               setDrawerTab((t) => (t === 'security' ? 'none' : 'security'));
             }}
-            title="Verify E2EE session key"
-            aria-label="Verify end-to-end encryption"
+            title="Check session privacy"
+            aria-label="Check session privacy"
             className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               drawerTab === 'security'
-                ? 'bg-[#D4943A] text-[#141715] border-[#D4943A]'
-                : 'bg-[#23201B] text-[#E8AE58] border-[#D4943A]/20 hover:border-[#E8AE58]'
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)]'
+                : 'bg-[var(--bg-elevated)] text-[var(--accent-text)] border-[var(--border-strong)] hover:border-[var(--border-hover)]'
             }`}
           >
             <ShieldCheck className="w-3.5 h-3.5" />
-            <span className="hidden md:inline font-mono">E2EE</span>
+            <span className="hidden md:inline">Privacy</span>
           </button>
 
           {/* Participant Count */}
@@ -801,10 +877,10 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
               playMechanicalClick('on');
               setDrawerTab((t) => (t === 'people' ? 'none' : 'people'));
             }}
-            aria-label="View class seats"
-            className="min-h-[38px] px-2.5 rounded-lg bg-[#23201B] border border-[#D4943A]/20 hover:border-[#E8AE58] text-xs font-mono tabular-nums text-[#F4EFE6] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            aria-label="View Main Hall roster"
+            className="min-h-[38px] px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] text-xs font-mono tabular-nums text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            <Users className="w-3.5 h-3.5 text-[#D4943A]" />
+            <Users className="w-3.5 h-3.5 text-[var(--accent-text)]" />
             <span>
               {session.participants.length} / {session.maxCapacity}
             </span>
@@ -814,9 +890,9 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
 
       {/* Active Breakout Room Sub-bar */}
       {activeScopeName && (
-        <div className="px-4 py-2 bg-[#23201B] border-b border-[#D4943A]/25 flex items-center justify-between gap-3 text-xs shrink-0">
-          <span className="text-[#E8AE58] font-medium">
-            In Breakout Group · {activeScopeName}
+        <div className="px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-strong)] flex items-center justify-between gap-3 text-xs shrink-0">
+          <span className="text-[var(--accent-text)] font-medium">
+            In Study Room · {activeScopeName}
           </span>
           <button
             type="button"
@@ -824,7 +900,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
               playMechanicalClick('on');
               session.switchBreakoutRoom(null);
             }}
-            className="px-3 py-1 rounded-lg bg-[#D4943A] text-[#141715] font-semibold cursor-pointer whitespace-nowrap"
+            className="px-3 py-1 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] font-semibold cursor-pointer whitespace-nowrap"
           >
             Return to Main Hall
           </button>
@@ -835,7 +911,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         {/* Stage Column */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0 relative p-3 sm:p-5 pb-24 sm:pb-24">
-          {/* Brief, Visible Participant Entrance Announcements (e.g. "Terry John joined the class") */}
+          {/* Brief, Visible Participant Entrance Announcements */}
           {session.entranceNotices.length > 0 && (
             <div
               aria-live="polite"
@@ -844,14 +920,14 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
               {session.entranceNotices.map((notice) => (
                 <div
                   key={notice.id}
-                  className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#23201B]/95 border border-[#D4943A]/55 shadow-xl text-[#F4EFE6] backdrop-blur-sm transition-all duration-200"
+                  className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[var(--bg-surface)]/95 border border-[var(--border-strong)] shadow-xl text-[var(--text-primary)] backdrop-blur-sm transition-all duration-200"
                 >
-                  <div className="w-7 h-7 rounded-full bg-[#D4943A] text-[#141715] flex items-center justify-center text-xs font-bold shrink-0">
+                  <div className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] flex items-center justify-center text-xs font-bold shrink-0">
                     {notice.initials}
                   </div>
                   <div className="flex items-center gap-1.5 text-sm font-medium">
-                    <UserPlus className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" />
-                    <span>{notice.name} joined the class</span>
+                    <UserPlus className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                    <span>{notice.name} entered the Main Hall</span>
                   </div>
                 </div>
               ))}
@@ -860,13 +936,13 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
 
           {/* Reconnecting Banner, Breakout Recall Notice, Screen Share Notice */}
           {session.isReconnecting && (
-            <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-[#23201B]/95 border border-[#E8AE58]/60 text-[#E8AE58] text-xs font-medium shadow-lg text-center">
-              Reconnecting to lecture hall…
+            <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-[var(--bg-surface)]/95 border border-[var(--accent)]/50 text-[var(--accent-text)] text-xs font-medium shadow-lg text-center">
+              Reconnecting to Main Hall…
             </div>
           )}
 
           {(session.recallBanner || screenShareNotice) && (
-            <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl bg-[#D4943A] text-[#141715] text-xs font-semibold shadow-lg text-center">
+            <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold shadow-lg text-center">
               {session.recallBanner ?? screenShareNotice}
             </div>
           )}
@@ -877,18 +953,18 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openDirectMessage(session.incomingDmNotice!.partnerId)}
-                  className="w-full px-4 py-2 rounded-xl bg-[#23201B]/95 border border-[#E8AE58]/70 text-[#F4EFE6] text-xs font-medium shadow-xl inline-flex items-center justify-between gap-2 hover:bg-[#2E2A23] cursor-pointer"
+                  className="w-full px-4 py-2 rounded-xl bg-[var(--bg-surface)]/95 border border-[var(--accent)]/50 text-[var(--text-primary)] text-xs font-medium shadow-xl inline-flex items-center justify-between gap-2 hover:bg-[var(--bg-elevated)] cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2 min-w-0">
-                    <Lock className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" />
+                    <Lock className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                     <span className="truncate">
-                      <strong className="text-[#E8AE58]">
+                      <strong className="text-[var(--accent-text)]">
                         {session.incomingDmNotice.senderName}
                       </strong>{' '}
                       (private): {session.incomingDmNotice.text}
                     </span>
                   </span>
-                  <span className="text-[#E8AE58] underline shrink-0">Reply</span>
+                  <span className="text-[var(--accent-text)] underline shrink-0">Reply</span>
                 </button>
               )}
 
@@ -896,18 +972,18 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 <button
                   type="button"
                   onClick={openRoomChat}
-                  className="w-full px-4 py-2 rounded-xl bg-[#23201B]/95 border border-[#D4943A]/70 text-[#F4EFE6] text-xs font-medium shadow-xl inline-flex items-center justify-between gap-2 hover:bg-[#2E2A23] cursor-pointer"
+                  className="w-full px-4 py-2 rounded-xl bg-[var(--bg-surface)]/95 border border-[var(--border-strong)] text-[var(--text-primary)] text-xs font-medium shadow-xl inline-flex items-center justify-between gap-2 hover:bg-[var(--bg-elevated)] cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2 min-w-0">
-                    <MessageSquare className="w-3.5 h-3.5 text-[#E8AE58] shrink-0" />
+                    <MessageSquare className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                     <span className="truncate">
-                      <strong className="text-[#E8AE58]">
+                      <strong className="text-[var(--accent-text)]">
                         {session.incomingChatNotice.senderName}
                       </strong>
                       : {session.incomingChatNotice.text}
                     </span>
                   </span>
-                  <span className="text-[#E8AE58] underline shrink-0">Open</span>
+                  <span className="text-[var(--accent-text)] underline shrink-0">Open</span>
                 </button>
               )}
             </div>
@@ -922,19 +998,20 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 className="absolute bottom-2 flex flex-col items-center animate-reaction-float"
               >
                 <span className="text-3xl sm:text-4xl drop-shadow">{r.emoji}</span>
-                <span className="mt-0.5 px-2 py-0.5 rounded bg-[#141715]/80 text-[10px] font-medium text-[#F4EFE6] whitespace-nowrap">
+                <span className="mt-0.5 px-2 py-0.5 rounded bg-[var(--bg-surface)]/90 border border-[var(--border-strong)] text-[10px] font-medium text-[var(--text-primary)] whitespace-nowrap shadow-sm">
                   {r.senderName}
                 </span>
               </div>
             ))}
           </div>
 
-          {/* STAGE MODE 1: CHALKBOARD */}
+          {/* STAGE MODE 1: BLACKBOARD */}
           {stageMode === 'chalkboard' && session.selfId ? (
             <div className="flex-1 flex flex-col lg:flex-row gap-3 min-h-0">
               <div className="flex-1 min-h-0">
                 <ChalkboardPanel
                   selfId={session.selfId}
+                  canDraw={canDrawOnBlackboard}
                   pages={session.chalkPages}
                   activePageId={session.activeChalkPageId}
                   onSelectPage={session.setActiveChalkPageId}
@@ -986,22 +1063,21 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                       }
                     />
                   </div>
-                  <div className="flex-1 rounded-2xl bg-[#1C211E] border border-[#D4943A]/15 p-3.5 text-xs text-[#B7B0A2] space-y-2">
-                    <div className="font-semibold text-[#E8AE58]">Lesson Chalkboard</div>
+                  <div className="flex-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3.5 text-xs text-[var(--text-secondary)] space-y-2">
+                    <div className="font-semibold text-[var(--text-primary)]">Class Blackboard</div>
                     <p>
-                      Draw formulas, diagrams, and annotations together. Click Export PNG anytime to
-                      save the current slate page.
+                      Write formulas, sketch diagrams, or export any page as an image.
                     </p>
                   </div>
                 </div>
               )}
             </div>
           ) : stageMode === 'gallery' ? (
-            /* STAGE MODE 2: PAGINATED 56-SEAT GALLERY */
+            /* STAGE MODE 2: PAGINATED GALLERY */
             <div className="flex-1 flex flex-col min-h-0 gap-3">
-              <div className="flex items-center justify-between text-xs text-[#B7B0A2]">
+              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
                 <span className="tabular-nums">
-                  Seats {clampedPage * seatsPerPage + 1}–
+                  Showing {clampedPage * seatsPerPage + 1}–
                   {Math.min((clampedPage + 1) * seatsPerPage, scopeParticipants.length)} of{' '}
                   {scopeParticipants.length} (Max {session.maxCapacity})
                 </span>
@@ -1014,7 +1090,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                         playMechanicalClick('on');
                         setGalleryPage((p) => Math.max(0, p - 1));
                       }}
-                      className="min-w-[36px] min-h-[36px] rounded-lg border border-[#D4943A]/20 flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-[var(--border-strong)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -1028,7 +1104,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                         playMechanicalClick('on');
                         setGalleryPage((p) => Math.min(totalGalleryPages - 1, p + 1));
                       }}
-                      className="min-w-[36px] min-h-[36px] rounded-lg border border-[#D4943A]/20 flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-[var(--border-strong)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -1083,7 +1159,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
               </div>
             </div>
           ) : (
-            /* STAGE MODE 3: SPOTLIGHT (Default, mirrors screenshot focus) */
+            /* STAGE MODE 3: SPOTLIGHT */
             <div className="flex-1 flex flex-col min-h-0 gap-3 max-w-5xl w-full mx-auto">
               <div className="flex-1 min-h-0 relative">
                 {spotlightParticipant ? (
@@ -1125,21 +1201,27 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                     }
                   />
                 ) : (
-                  <div className="w-full h-full rounded-2xl bg-[#181D1A] border border-[#D4943A]/20 flex items-center justify-center">
-                    <span className="text-sm text-[#B7B0A2]">Connecting to lecture hall...</span>
+                  <div className="w-full h-full rounded-2xl bg-[var(--bg-header)] border border-[var(--border-strong)] flex items-center justify-center">
+                    <span className="text-sm text-[var(--text-secondary)]">Connecting to Main Hall...</span>
                   </div>
                 )}
               </div>
 
               {scopeParticipants.length === 1 ? (
-                <p className="text-center text-xs sm:text-sm text-[#B7B0A2] py-1">
-                  You&apos;re the only one here. Share the room code{' '}
-                  <span className="font-mono text-[#E8AE58]">{roomCode}</span> so your class can
-                  join.
+                <p className="text-center text-xs sm:text-sm text-[var(--text-secondary)] py-1">
+                  {session.selfParticipant?.isHost ? (
+                    <>
+                      You&apos;re the only one here. Share your exclusive invitation code{' '}
+                      <span className="font-mono text-[var(--accent-text)]">{roomCode}</span> so
+                      scholars can enter.
+                    </>
+                  ) : (
+                    <>You&apos;re the only one in this Main Hall right now.</>
+                  )}
                 </p>
               ) : (
                 <div className="h-24 sm:h-28 flex items-center gap-2.5 overflow-x-auto lecture-scroll shrink-0 pb-1">
-                  {otherStripParticipants.map((person) => (
+                  {visibleStripParticipants.map((person) => (
                     <div key={person.id} className="w-32 sm:w-40 h-full shrink-0">
                       <VideoTile
                         participant={person}
@@ -1173,6 +1255,23 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                       />
                     </div>
                   ))}
+                  {hiddenStripCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMechanicalClick('on');
+                        setStageMode('gallery');
+                      }}
+                      className="w-36 sm:w-44 h-full shrink-0 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] px-3 flex flex-col items-center justify-center gap-1 text-center cursor-pointer transition-colors"
+                    >
+                      <span className="text-xs font-semibold text-[var(--accent-text)] tabular-nums">
+                        +{hiddenStripCount} more
+                      </span>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        View all seats in Grid
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1180,16 +1279,16 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
 
           {/* Camera & Beauty Filter Popover */}
           {showFilterPicker && (
-            <div className="absolute top-16 right-4 sm:right-8 z-30 w-72 max-h-[65vh] overflow-y-auto lecture-scroll bg-[#23201B] border border-[#D4943A]/35 rounded-2xl p-3 shadow-2xl space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-[#E8AE58] px-1">
+            <div className="absolute top-16 right-4 sm:right-8 z-30 w-72 max-h-[65vh] overflow-y-auto lecture-scroll bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl p-3 shadow-2xl space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-primary)] px-1">
                 <span className="inline-flex items-center gap-1.5">
-                  <Film className="w-3.5 h-3.5" />
-                  <span>Camera &amp; Beauty Filters</span>
+                  <Film className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>Camera filters</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowFilterPicker(false)}
-                  className="text-[#B7B0A2] hover:text-[#F4EFE6] cursor-pointer"
+                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   Close
                 </button>
@@ -1204,23 +1303,23 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                       onClick={() => handleSelectFilter(item.id)}
                       className={`w-full px-3 py-2 rounded-xl text-left text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
                         active
-                          ? 'bg-[#D4943A] text-[#141715] font-semibold'
-                          : 'text-[#F4EFE6] hover:bg-[#1C211E]'
+                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                       }`}
                     >
                       <div className="min-w-0">
                         <div>{item.label}</div>
                         <div
                           className={`text-[10px] truncate ${
-                            active ? 'text-[#141715]/80' : 'text-[#B7B0A2]'
+                            active ? 'text-[var(--accent-contrast)]/80' : 'text-[var(--text-secondary)]'
                           }`}
                         >
                           {item.description}
                         </div>
                       </div>
                       <span
-                        className={`font-mono text-[10px] shrink-0 ${
-                          !active && item.category === 'beauty' ? 'text-[#E8AE58]' : ''
+                        className={`text-[10px] shrink-0 ${
+                          !active && item.category === 'beauty' ? 'text-[var(--accent-text)]' : ''
                         }`}
                       >
                         {item.year}
@@ -1243,25 +1342,22 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
 
           {/* Share Screen / Present Visual Fallback Modal */}
           {showShareModal && (
-            <div className="absolute bottom-22 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md bg-[#23201B] border border-[#D4943A]/45 rounded-2xl p-4 shadow-2xl space-y-3">
+            <div className="absolute bottom-22 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl p-4 shadow-2xl space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <h3
-                    className="text-base font-semibold text-[#F4EFE6]"
-                    style={{ fontFamily: 'var(--font-display)' }}
-                  >
-                    Present to Lecture Hall
+                  <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                    Share with Main Hall
                   </h3>
-                  <p className="text-xs text-[#B7B0A2] leading-relaxed">
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                     {shareStatusNote ??
-                      'Share a visual slide, broadcast your chalkboard, or open in a standalone browser tab.'}
+                      'Share a photo or slide, present the blackboard, or open in a standalone browser tab.'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowShareModal(false)}
                   aria-label="Close share options"
-                  className="min-w-[36px] min-h-[36px] rounded-xl text-[#B7B0A2] hover:text-[#F4EFE6] hover:bg-[#1C211E] flex items-center justify-center shrink-0 cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1274,7 +1370,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                     playMechanicalClick('on');
                     slideInputRef.current?.click();
                   }}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#D4943A] hover:bg-[#E8AE58] text-[#141715] font-semibold text-sm flex items-center justify-between cursor-pointer"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] font-semibold text-sm flex items-center justify-between cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2">
                     <ImageIcon className="w-4 h-4" />
@@ -1286,13 +1382,13 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 <button
                   type="button"
                   onClick={startChalkboardBroadcast}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#1C211E] border border-[#D4943A]/30 hover:border-[#E8AE58] text-[#F4EFE6] font-medium text-sm flex items-center justify-between cursor-pointer"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] text-[var(--text-primary)] font-medium text-sm flex items-center justify-between cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <PenLine className="w-4 h-4 text-[#E8AE58]" />
-                    <span>Broadcast Lesson Chalkboard</span>
+                    <PenLine className="w-4 h-4 text-[var(--accent-text)]" />
+                    <span>Share Blackboard</span>
                   </span>
-                  <span className="text-[11px] text-[#B7B0A2]">Live stream</span>
+                  <span className="text-[11px] text-[var(--text-secondary)]">Live stream</span>
                 </button>
 
                 {hasNativeDisplayCapture && (
@@ -1302,40 +1398,42 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                       playMechanicalClick('on');
                       void startNativeScreenShare();
                     }}
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#1C211E] border border-[#D4943A]/20 hover:border-[#E8AE58] text-[#F4EFE6] font-medium text-sm flex items-center justify-between cursor-pointer"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] text-[var(--text-primary)] font-medium text-sm flex items-center justify-between cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2">
-                      <MonitorUp className="w-4 h-4 text-[#E8AE58]" />
-                      <span>Retry Native Screen Capture</span>
+                      <MonitorUp className="w-4 h-4 text-[var(--accent-text)]" />
+                      <span>Share Screen</span>
                     </span>
-                    <span className="text-[11px] text-[#B7B0A2]">Desktop browser</span>
+                    <span className="text-[11px] text-[var(--text-secondary)]">Desktop browser</span>
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleCopyRoomLink}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#181B19] border border-[#D4943A]/20 hover:border-[#E8AE58] text-[#F4EFE6] font-medium text-xs flex items-center justify-between cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    {copiedRoomLink ? (
-                      <Check className="w-4 h-4 text-[#E8AE58]" />
-                    ) : (
-                      <Copy className="w-4 h-4 text-[#B7B0A2]" />
-                    )}
-                    <span>
-                      {copiedRoomLink ? 'Room Link Copied!' : 'Copy Direct Room Link'}
+                {session.selfParticipant?.isHost && (
+                  <button
+                    type="button"
+                    onClick={handleCopyRoomLink}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] text-[var(--text-primary)] font-medium text-xs flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {copiedRoomLink ? (
+                        <Check className="w-4 h-4 text-[var(--accent-text)]" />
+                      ) : (
+                        <Copy className="w-4 h-4 text-[var(--text-secondary)]" />
+                      )}
+                      <span>
+                        {copiedRoomLink ? 'Room Link Copied!' : 'Copy Room Link'}
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-[11px] text-[#B7B0A2]">Open in direct tab</span>
-                </button>
+                    <span className="text-[11px] text-[var(--text-secondary)]">Open in new tab</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
 
           {/* Emoji Picker Popover */}
           {showEmojiPicker && (
-            <div className="absolute bottom-22 left-1/2 -translate-x-1/2 z-30 bg-[#23201B] border border-[#D4943A]/35 rounded-2xl px-3 py-2 shadow-2xl flex items-center gap-1.5">
+            <div className="absolute bottom-22 left-1/2 -translate-x-1/2 z-30 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl px-3 py-2 shadow-2xl flex items-center gap-1.5">
               {REACTION_EMOJIS.map((emoji) => (
                 <button
                   key={emoji}
@@ -1345,7 +1443,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                     session.sendReaction(emoji);
                     setShowEmojiPicker(false);
                   }}
-                  className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-[#D4943A]/20 text-xl flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+                  className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-[var(--bg-elevated)] text-xl flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
                 >
                   {emoji}
                 </button>
@@ -1353,12 +1451,12 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
             </div>
           )}
 
-          {/* Floating Bottom Lecture Dock (Matches screenshot ergonomics + <=15% sticky height) */}
+          {/* Floating Bottom Control Dock */}
           <nav
-            aria-label="Lecture hall controls"
+            aria-label="Classroom controls"
             className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1rem)]"
           >
-            <div className="px-2 py-1.5 rounded-full bg-[#23201B]/95 backdrop-blur-md border border-[#D4943A]/30 shadow-2xl flex items-center gap-1 sm:gap-1.5 overflow-x-auto">
+            <div className="px-2 py-1.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-strong)] shadow-2xl flex items-center gap-1 sm:gap-1.5 overflow-x-auto">
               {/* Mic */}
               <button
                 type="button"
@@ -1366,8 +1464,8 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 aria-label={micOn ? 'Mute microphone' : 'Unmute microphone'}
                 className={`min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   micOn
-                    ? 'bg-[#2E2A23] text-[#F4EFE6] hover:bg-[#3A352C]'
-                    : 'bg-[#C84B31] text-white hover:bg-[#B24028]'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)]'
+                    : 'bg-[var(--danger)] text-white hover:bg-[var(--danger-hover)]'
                 }`}
               >
                 {micOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
@@ -1380,8 +1478,8 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 aria-label={camOn ? 'Turn camera off' : 'Turn camera on'}
                 className={`min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   camOn
-                    ? 'bg-[#2E2A23] text-[#F4EFE6] hover:bg-[#3A352C]'
-                    : 'bg-[#C84B31] text-white hover:bg-[#B24028]'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)]'
+                    : 'bg-[var(--danger)] text-white hover:bg-[var(--danger-hover)]'
                 }`}
               >
                 {camOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
@@ -1394,8 +1492,8 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 aria-label={screenStream ? 'Stop screen sharing' : 'Share screen'}
                 className={`min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   screenStream
-                    ? 'bg-[#D4943A] text-[#141715]'
-                    : 'bg-[#2E2A23] text-[#F4EFE6] hover:bg-[#3A352C]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)]'
                 }`}
               >
                 <MonitorUp className="w-4 h-4" />
@@ -1408,11 +1506,11 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                   playMechanicalClick('on');
                   setStageMode((m) => (m === 'chalkboard' ? 'spotlight' : 'chalkboard'));
                 }}
-                aria-label="Toggle lesson chalkboard"
+                aria-label="Toggle blackboard"
                 className={`min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   stageMode === 'chalkboard'
-                    ? 'bg-[#D4943A] text-[#141715]'
-                    : 'bg-[#2E2A23] text-[#F4EFE6] hover:bg-[#3A352C]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)]'
                 }`}
               >
                 <PenLine className="w-4 h-4" />
@@ -1429,8 +1527,8 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 aria-label={selfHandRaised ? 'Lower hand' : 'Raise hand'}
                 className={`min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   selfHandRaised
-                    ? 'bg-[#D4943A] text-[#141715]'
-                    : 'bg-[#2E2A23] text-[#F4EFE6] hover:bg-[#3A352C]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)]'
                 }`}
               >
                 <Hand className="w-4 h-4" />
@@ -1443,56 +1541,56 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                   playMechanicalClick('on');
                   setShowEmojiPicker((v) => !v);
                 }}
-                aria-label="Send emoji reaction"
+                aria-label="Send reaction"
                 className={`min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   showEmojiPicker
-                    ? 'bg-[#D4943A] text-[#141715]'
-                    : 'bg-[#2E2A23] text-[#F4EFE6] hover:bg-[#3A352C]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)]'
                 }`}
               >
                 <SmilePlus className="w-4 h-4" />
               </button>
 
-              {/* Encrypted Chat */}
+              {/* Chat */}
               <button
                 type="button"
                 onClick={() => {
                   playMechanicalClick('on');
                   setDrawerTab((t) => (t === 'chat' ? 'none' : 'chat'));
                 }}
-                aria-label="Open encrypted chat"
+                aria-label="Open chat"
                 className={`relative min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   drawerTab === 'chat'
-                    ? 'bg-[#D4943A] text-[#141715]'
-                    : 'bg-[#2E2A23] text-[#F4EFE6] hover:bg-[#3A352C]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)]'
                 }`}
               >
                 <MessageSquare className="w-4 h-4" />
                 {unreadChatCount + totalUnreadDms > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E8AE58] text-[#141715] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-hover)] text-[var(--accent-contrast)] text-[10px] font-bold flex items-center justify-center tabular-nums">
                     {unreadChatCount + totalUnreadDms}
                   </span>
                 )}
               </button>
 
-              {/* Participants Roster Sidebar & Breakout Rooms */}
+              {/* People & Breakouts */}
               <button
                 type="button"
                 onClick={() => {
                   playMechanicalClick('on');
                   setDrawerTab((t) => (t === 'people' ? 'none' : 'people'));
                 }}
-                aria-label="Toggle 56-participant roster sidebar"
+                aria-label="Toggle roster sidebar"
                 className={`relative min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   drawerTab === 'people' || drawerTab === 'breakouts'
-                    ? 'bg-[#D4943A] text-[#141715]'
-                    : 'bg-[#2E2A23] text-[#F4EFE6] hover:bg-[#3A352C]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)]'
                 }`}
               >
                 <Users className="w-4 h-4" />
                 {(session.selfParticipant?.isHost || session.selfParticipant?.isCohost) &&
                   session.waitingGuests.length > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E8AE58] text-[#141715] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-hover)] text-[var(--accent-contrast)] text-[10px] font-bold flex items-center justify-center tabular-nums">
                       {session.waitingGuests.length}
                     </span>
                   )}
@@ -1502,8 +1600,8 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
               <button
                 type="button"
                 onClick={handleLeaveCall}
-                aria-label="Leave lecture hall"
-                className="min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full bg-[#C84B31] hover:bg-[#B24028] text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                aria-label="Leave Main Hall"
+                className="min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] rounded-full bg-[var(--danger)] hover:bg-[var(--danger-hover)] text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
               >
                 <PhoneOff className="w-4 h-4" />
               </button>
@@ -1528,6 +1626,9 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
             pinnedParticipantId={session.pinnedParticipantId}
             waitingRoomEnabled={session.waitingRoomEnabled}
             waitingGuests={session.waitingGuests}
+            roomLocked={session.roomLocked}
+            studentChatEnabled={session.studentChatEnabled}
+            blackboardRestricted={session.blackboardRestricted}
             currentScopeId={session.currentScopeId}
             chatMessages={session.chatMessages}
             directMessages={session.directMessages}
@@ -1555,6 +1656,12 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
             onToggleWaitingRoom={session.toggleWaitingRoom}
             onAdmitWaiting={session.admitWaitingGuest}
             onDeclineWaiting={session.declineWaitingGuest}
+            onRemoveParticipant={session.removeParticipant}
+            onToggleRoomLock={session.toggleRoomLock}
+            onToggleStudentChat={session.toggleStudentChat}
+            onToggleBlackboardRestricted={session.toggleBlackboardRestricted}
+            onSetParticipantBlackboard={session.setParticipantBlackboard}
+            onEndSessionForEveryone={session.endSessionForEveryone}
             onCreateBreakouts={session.createBreakoutRooms}
             onSwitchBreakout={session.switchBreakoutRoom}
             onAssignBreakout={session.assignBreakoutRoom}

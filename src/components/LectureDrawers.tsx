@@ -10,13 +10,17 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  PenLine,
   Pin,
   PinOff,
+  Power,
   RefreshCw,
   Search,
   Send,
   Shield,
   ShieldCheck,
+  Unlock,
+  UserX,
   Users,
   Video,
   VideoOff,
@@ -52,6 +56,9 @@ interface LectureDrawersProps {
   pinnedParticipantId: string | null;
   waitingRoomEnabled: boolean;
   waitingGuests: WaitingGuest[];
+  roomLocked: boolean;
+  studentChatEnabled: boolean;
+  blackboardRestricted: boolean;
   currentScopeId: string;
   chatMessages: (DecryptedChatPayload & { scopeId: string })[];
   directMessages: Map<string, DirectMessage[]>;
@@ -71,6 +78,12 @@ interface LectureDrawersProps {
   onToggleWaitingRoom: (enabled: boolean) => void;
   onAdmitWaiting: (guestId: string | 'all') => void;
   onDeclineWaiting: (guestId: string) => void;
+  onRemoveParticipant: (participantId: string) => void;
+  onToggleRoomLock: (locked: boolean) => void;
+  onToggleStudentChat: (enabled: boolean) => void;
+  onToggleBlackboardRestricted: (restricted: boolean) => void;
+  onSetParticipantBlackboard: (participantId: string, canDraw: boolean) => void;
+  onEndSessionForEveryone: () => void;
   onCreateBreakouts: (count: number, autoAssign: boolean) => void;
   onSwitchBreakout: (breakoutRoomId: string | null) => void;
   onAssignBreakout: (participantId: string, breakoutRoomId: string | null) => void;
@@ -93,6 +106,9 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
   pinnedParticipantId,
   waitingRoomEnabled,
   waitingGuests,
+  roomLocked,
+  studentChatEnabled,
+  blackboardRestricted,
   currentScopeId,
   chatMessages,
   directMessages,
@@ -112,6 +128,12 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
   onToggleWaitingRoom,
   onAdmitWaiting,
   onDeclineWaiting,
+  onRemoveParticipant,
+  onToggleRoomLock,
+  onToggleStudentChat,
+  onToggleBlackboardRestricted,
+  onSetParticipantBlackboard,
+  onEndSessionForEveryone,
   onCreateBreakouts,
   onSwitchBreakout,
   onAssignBreakout,
@@ -123,11 +145,15 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
   const [autoAssign, setAutoAssign] = useState(true);
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterFilter, setRosterFilter] = useState<'all' | 'raised' | 'scope'>('all');
+  const [confirmEndSession, setConfirmEndSession] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (openTab === 'chat') {
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+    if (openTab !== 'people') {
+      setConfirmEndSession(false);
     }
   }, [chatMessages, directMessages, activeDmPeerId, openTab]);
 
@@ -161,9 +187,12 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
     ]),
   );
 
+  const canManageWaitingRoom = isHost || isCohost;
+  const canSendChat = isHost || isCohost || studentChatEnabled;
+
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.trim()) return;
+    if (!canSendChat || !draft.trim()) return;
     playMechanicalClick('on');
     if (activeDmPeerId) {
       if (!activeDmPartner) return;
@@ -174,30 +203,28 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
     setDraft('');
   };
 
-  const canManageWaitingRoom = isHost || isCohost;
-
   return (
     <aside
-      aria-label="Classroom drawer"
-      className="fixed inset-x-0 bottom-0 top-14 lg:static lg:inset-auto lg:w-[370px] z-40 flex flex-col bg-[#1C211E] border-t lg:border-t-0 lg:border-l border-[#D4943A]/20 rounded-t-3xl lg:rounded-none overflow-hidden shadow-2xl lg:shadow-none"
+      aria-label="Main Hall drawer"
+      className="fixed inset-x-0 bottom-0 top-14 lg:static lg:inset-auto lg:w-[370px] z-40 flex flex-col bg-[var(--bg-surface)] border-t lg:border-t-0 lg:border-l border-[var(--border-strong)] rounded-t-3xl lg:rounded-none overflow-hidden shadow-2xl lg:shadow-none"
     >
       {/* Mobile grab handle */}
-      <div className="lg:hidden w-10 h-1 bg-[#D4943A]/35 rounded-full mx-auto mt-2.5 mb-1 shrink-0" />
+      <div className="lg:hidden w-10 h-1 bg-[var(--border-hover)] rounded-full mx-auto mt-2.5 mb-1 shrink-0" />
 
       {/* Drawer Tab Bar */}
-      <div className="px-3 py-2.5 border-b border-[#D4943A]/15 flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1 overflow-x-auto">
           {(
             [
               { id: 'chat', label: 'Chat', icon: MessageSquare, badge: totalUnreadDms },
               {
                 id: 'people',
-                label: `Seats (${participants.length})`,
+                label: `People (${participants.length})`,
                 icon: Users,
                 badge: canManageWaitingRoom ? waitingGuests.length : 0,
               },
               { id: 'breakouts', label: 'Breakouts', icon: DoorOpen, badge: 0 },
-              { id: 'security', label: 'E2EE', icon: ShieldCheck, badge: 0 },
+              { id: 'security', label: 'Privacy', icon: ShieldCheck, badge: 0 },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -212,8 +239,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                 }}
                 className={`min-h-[38px] px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#D4943A] text-[#141715]'
-                    : 'text-[#B7B0A2] hover:text-[#F4EFE6] hover:bg-[#242A26]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -221,7 +248,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                 {tab.badge > 0 && (
                   <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
-                      active ? 'bg-[#141715] text-[#E8AE58]' : 'bg-[#D4943A] text-[#141715]'
+                      active ? 'bg-[var(--accent-contrast)] text-[var(--accent)]' : 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     }`}
                   >
                     +{tab.badge}
@@ -239,17 +266,17 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
             onClose();
           }}
           aria-label="Close drawer"
-          className="min-w-[38px] min-h-[38px] rounded-lg text-[#B7B0A2] hover:text-[#F4EFE6] hover:bg-[#242A26] flex items-center justify-center shrink-0 cursor-pointer"
+          className="min-w-[38px] min-h-[38px] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* CHAT TAB (Lecture Hall Chat + Private Direct Messages) */}
+      {/* CHAT TAB (Classroom Chat + Private Direct Messages) */}
       {openTab === 'chat' && (
         <div className="flex-1 flex flex-col min-h-0">
           {/* Channel / Private DM Selector Strip */}
-          <div className="px-3 py-2 bg-[#161A18] border-b border-[#D4943A]/15 flex items-center gap-1.5 overflow-x-auto lecture-scroll shrink-0">
+          <div className="px-3 py-2 bg-[var(--bg-recessed)] border-b border-[var(--border-subtle)] flex items-center gap-1.5 overflow-x-auto lecture-scroll shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -258,8 +285,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
               }}
               className={`min-h-[32px] px-2.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 activeDmPeerId === null
-                  ? 'bg-[#D4943A] text-[#141715] font-semibold'
-                  : 'bg-[#1C211E] text-[#B7B0A2] border border-[#D4943A]/15 hover:text-[#F4EFE6]'
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-strong)] hover:text-[var(--text-primary)]'
               }`}
             >
               {currentScopeLabel}
@@ -283,14 +310,14 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                   }}
                   className={`min-h-[32px] px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     active
-                      ? 'bg-[#D4943A] text-[#141715] font-semibold'
-                      : 'bg-[#1C211E] text-[#F4EFE6] border border-[#D4943A]/20 hover:border-[#E8AE58]'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] hover:border-[var(--border-hover)]'
                   }`}
                 >
                   <Lock className="w-3 h-3 shrink-0" />
                   <span className="max-w-[110px] truncate">{label}</span>
                   {unread > 0 && !active && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-[#E8AE58] text-[#141715] text-[10px] font-bold tabular-nums">
+                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent-hover)] text-[var(--accent-contrast)] text-[10px] font-bold tabular-nums">
                       {unread}
                     </span>
                   )}
@@ -305,16 +332,16 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                   playMechanicalClick('on');
                   onSelectTab('people');
                 }}
-                className="min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium text-[#E8AE58] hover:bg-[#242A26] whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-elevated)] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                + Pick Member
+                + Message person
               </button>
             )}
           </div>
 
           {activeDmPeerId ? (
             <>
-              <div className="px-4 py-2 bg-[#161A18] border-b border-[#D4943A]/10 flex items-center justify-between gap-2 text-[11px] text-[#B7B0A2]">
+              <div className="px-4 py-2 bg-[var(--bg-recessed)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
@@ -322,33 +349,32 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                       playMechanicalClick('off');
                       onSelectDmPeer(null);
                     }}
-                    aria-label="Back to lecture chat"
-                    className="text-[#E8AE58] hover:text-[#F4EFE6] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    aria-label="Back to room chat"
+                    className="text-[var(--accent-text)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                   </button>
                   <span className="inline-flex items-center gap-1.5 truncate">
-                    <Lock className="w-3 h-3 text-[#D4943A] shrink-0" />
-                    <span className="text-[#F4EFE6] font-medium truncate">
+                    <Lock className="w-3 h-3 text-[var(--accent-text)] shrink-0" />
+                    <span className="text-[var(--text-primary)] font-medium truncate">
                       Private with {activeDmFallbackName}
                     </span>
                   </span>
                 </div>
                 <span className="shrink-0">
-                  {activeDmPartner ? 'Direct E2EE' : 'Left hall'}
+                  {activeDmPartner ? 'Encrypted' : 'Left class'}
                 </span>
               </div>
 
               <div className="flex-1 overflow-y-auto lecture-scroll p-4 space-y-3">
                 {activeDmMessages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-4 py-10">
-                    <Lock className="w-7 h-7 text-[#D4943A]/50 mb-2" />
-                    <p className="text-sm font-medium text-[#F4EFE6]">
-                      Private conversation with {activeDmFallbackName}
+                    <Lock className="w-7 h-7 text-[var(--text-muted)] mb-2" />
+                    <p className="text-sm font-medium text-[var(--text-primary)]">
+                      Private chat with {activeDmFallbackName}
                     </p>
-                    <p className="text-xs text-[#B7B0A2] mt-1">
-                      Encrypted directly between your two devices. No one else in the hall can see
-                      these messages.
+                    <p className="text-xs text-[var(--text-secondary)] mt-1">
+                      Messages stay encrypted directly between you and {activeDmFallbackName}.
                     </p>
                   </div>
                 ) : (
@@ -359,8 +385,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                         key={msg.id}
                         className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
                       >
-                        <div className="flex items-center gap-2 text-[11px] text-[#B7B0A2] mb-1">
-                          <span className="font-medium text-[#E8AE58]">
+                        <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] mb-1">
+                          <span className="font-medium text-[var(--accent-text)]">
                             {mine ? 'You' : msg.senderName}
                           </span>
                           <span aria-hidden="true">·</span>
@@ -374,8 +400,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                         <div
                           className={`max-w-[85%] px-3.5 py-2 rounded-2xl text-sm leading-relaxed break-words ${
                             mine
-                              ? 'bg-[#D4943A] text-[#141715]'
-                              : 'bg-[#252A27] text-[#F4EFE6] border border-[#D4943A]/15'
+                              ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
                           }`}
                         >
                           {msg.text}
@@ -389,26 +415,28 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
 
               <form
                 onSubmit={handleChatSubmit}
-                className="p-3 border-t border-[#D4943A]/15 bg-[#161A18] flex items-center gap-2 shrink-0"
+                className="p-3 border-t border-[var(--border-subtle)] bg-[var(--bg-recessed)] flex items-center gap-2 shrink-0"
               >
                 <input
                   type="text"
                   value={draft}
-                  disabled={!activeDmPartner}
+                  disabled={!activeDmPartner || !canSendChat}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={
-                    activeDmPartner
+                    !canSendChat
+                      ? 'Chat is paused by the professor'
+                      : activeDmPartner
                       ? `Message ${activeDmPartner.name} privately...`
-                      : `${activeDmFallbackName} left the lecture hall`
+                      : `${activeDmFallbackName} left the class`
                   }
                   maxLength={800}
-                  className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#1C211E] border border-[#D4943A]/20 text-sm text-[#F4EFE6] placeholder:text-[#7E786D] focus:outline-none focus:border-[#E8AE58] disabled:opacity-50"
+                  className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
                 />
                 <button
                   type="submit"
-                  disabled={!draft.trim() || !activeDmPartner}
+                  disabled={!draft.trim() || !activeDmPartner || !canSendChat}
                   aria-label="Send private message"
-                  className="min-w-[44px] min-h-[44px] rounded-xl bg-[#D4943A] hover:bg-[#E8AE58] disabled:opacity-40 text-[#141715] flex items-center justify-center shrink-0 cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--accent-contrast)] flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                 </button>
@@ -416,22 +444,22 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
             </>
           ) : (
             <>
-              <div className="px-4 py-2 bg-[#161A18] border-b border-[#D4943A]/10 flex items-center justify-between text-[11px] text-[#B7B0A2]">
+              <div className="px-4 py-2 bg-[var(--bg-recessed)] border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
                 <span className="inline-flex items-center gap-1.5">
-                  <Lock className="w-3 h-3 text-[#D4943A]" />
+                  <Lock className="w-3 h-3 text-[var(--accent-text)]" />
                   <span>Encrypted · {currentScopeLabel}</span>
                 </span>
-                <span className="tabular-nums">{scopeParticipants.length} in scope</span>
+                <span className="tabular-nums">{scopeParticipants.length} present</span>
               </div>
 
               <div className="flex-1 overflow-y-auto lecture-scroll p-4 space-y-3">
                 {visibleMessages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-4 py-10">
-                    <MessageSquare className="w-7 h-7 text-[#D4943A]/50 mb-2" />
-                    <p className="text-sm font-medium text-[#F4EFE6]">Quiet lecture notes</p>
-                    <p className="text-xs text-[#B7B0A2] mt-1">
-                      Messages sent here are end-to-end encrypted for {currentScopeLabel}. Click any
-                      member in Seats to chat privately.
+                    <MessageSquare className="w-7 h-7 text-[var(--text-muted)] mb-2" />
+                    <p className="text-sm font-medium text-[var(--text-primary)]">No messages yet</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1">
+                      Messages here are encrypted for {currentScopeLabel}. Tap anyone in People to
+                      message privately.
                     </p>
                   </div>
                 ) : (
@@ -442,8 +470,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                         key={msg.id}
                         className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
                       >
-                        <div className="flex items-center gap-2 text-[11px] text-[#B7B0A2] mb-1">
-                          <span className="font-medium text-[#E8AE58]">
+                        <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] mb-1">
+                          <span className="font-medium text-[var(--accent-text)]">
                             {mine ? 'You' : msg.senderName}
                           </span>
                           <span aria-hidden="true">·</span>
@@ -457,8 +485,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                         <div
                           className={`max-w-[85%] px-3.5 py-2 rounded-2xl text-sm leading-relaxed break-words ${
                             mine
-                              ? 'bg-[#D4943A] text-[#141715]'
-                              : 'bg-[#252A27] text-[#F4EFE6] border border-[#D4943A]/15'
+                              ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
                           }`}
                         >
                           {msg.text}
@@ -472,21 +500,26 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
 
               <form
                 onSubmit={handleChatSubmit}
-                className="p-3 border-t border-[#D4943A]/15 bg-[#161A18] flex items-center gap-2 shrink-0"
+                className="p-3 border-t border-[var(--border-subtle)] bg-[var(--bg-recessed)] flex items-center gap-2 shrink-0"
               >
                 <input
                   type="text"
                   value={draft}
+                  disabled={!canSendChat}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder={`Message ${currentScopeLabel}...`}
+                  placeholder={
+                    canSendChat
+                      ? `Message ${currentScopeLabel}...`
+                      : 'Chat is paused by the professor'
+                  }
                   maxLength={800}
-                  className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#1C211E] border border-[#D4943A]/20 text-sm text-[#F4EFE6] placeholder:text-[#7E786D] focus:outline-none focus:border-[#E8AE58]"
+                  className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
                 />
                 <button
                   type="submit"
-                  disabled={!draft.trim()}
+                  disabled={!draft.trim() || !canSendChat}
                   aria-label="Send message"
-                  className="min-w-[44px] min-h-[44px] rounded-xl bg-[#D4943A] hover:bg-[#E8AE58] disabled:opacity-40 text-[#141715] flex items-center justify-center shrink-0 cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--accent-contrast)] flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                 </button>
@@ -496,7 +529,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
         </div>
       )}
 
-      {/* PEOPLE & 56-SEAT ROSTER SIDEBAR TAB */}
+      {/* PEOPLE & ROSTER SIDEBAR TAB */}
       {openTab === 'people' && (() => {
         const searchTerm = rosterSearch.trim().toLowerCase();
         const filteredRoster = participants.filter((p) => {
@@ -520,7 +553,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
           }
           const personScope = person.breakoutRoomId ?? 'main';
           if (personScope !== currentScopeId) {
-            return { label: 'In Study Room', tone: 'breakout' as const };
+            return { label: 'In Breakout', tone: 'breakout' as const };
           }
           const rtcState = peerConnectionStates.get(person.id);
           if (rtcState === 'connected') {
@@ -535,10 +568,10 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
         return (
           <div className="flex-1 flex flex-col min-h-0">
             {/* Sticky Roster Summary, Search & Filter Bar */}
-            <div className="p-3.5 border-b border-[#D4943A]/15 bg-[#161A18] space-y-2.5 shrink-0">
-              <div className="flex items-center justify-between gap-2 text-xs text-[#B7B0A2] tabular-nums">
-                <span className="font-medium text-[#F4EFE6]">
-                  Connected Roster · {participants.length} / {MAX_ROOM_CAPACITY}
+            <div className="p-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-recessed)] space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] tabular-nums">
+                <span className="font-medium text-[var(--text-primary)]">
+                  Class roster · {participants.length} / {MAX_ROOM_CAPACITY}
                 </span>
                 {isHost && raisedHands.length > 0 && (
                   <button
@@ -547,59 +580,167 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                       playMechanicalClick('off');
                       onLowerAllHands();
                     }}
-                    className="text-[#E8AE58] hover:text-[#F4EFE6] font-medium cursor-pointer whitespace-nowrap"
+                    className="text-[var(--accent-text)] hover:text-[var(--text-primary)] font-medium cursor-pointer whitespace-nowrap"
                   >
                     Lower All Hands
                   </button>
                 )}
               </div>
 
-              {canManageWaitingRoom && (
-                <div className={`grid ${isHost ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5 pt-0.5`}>
-                  {isHost && (
+              {isHost ? (
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         playMechanicalClick('off');
                         onMuteAll();
                       }}
-                      className="min-h-[36px] px-2.5 rounded-xl bg-[#23201B] border border-[#D4943A]/25 hover:border-[#E8AE58] text-xs font-medium text-[#F4EFE6] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      className="min-h-[34px] px-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
-                      <MicOff className="w-3.5 h-3.5 text-[#C84B31]" />
+                      <MicOff className="w-3.5 h-3.5 text-[var(--danger)]" />
                       <span>Mute All</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playMechanicalClick('on');
-                      onToggleWaitingRoom(!waitingRoomEnabled);
-                    }}
-                    className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                      waitingRoomEnabled
-                        ? 'bg-[#D4943A] text-[#141715] border-[#D4943A] font-semibold'
-                        : 'bg-[#23201B] text-[#F4EFE6] border-[#D4943A]/25 hover:border-[#E8AE58]'
-                    }`}
-                  >
-                    <DoorClosed className="w-3.5 h-3.5" />
-                    <span>Foyer: {waitingRoomEnabled ? 'On' : 'Off'}</span>
-                  </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMechanicalClick(roomLocked ? 'off' : 'on');
+                        onToggleRoomLock(!roomLocked);
+                      }}
+                      className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                        roomLocked
+                          ? 'bg-[var(--danger-soft)] text-[var(--danger-text)] border-[var(--danger)]/45 font-semibold'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+                      }`}
+                    >
+                      {roomLocked ? (
+                        <Lock className="w-3.5 h-3.5" />
+                      ) : (
+                        <Unlock className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      )}
+                      <span>{roomLocked ? 'Hall Locked' : 'Lock Hall'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMechanicalClick('on');
+                        onToggleWaitingRoom(!waitingRoomEnabled);
+                      }}
+                      className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                        waitingRoomEnabled
+                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] font-semibold'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+                      }`}
+                    >
+                      <DoorClosed className="w-3.5 h-3.5" />
+                      <span>Waiting: {waitingRoomEnabled ? 'On' : 'Off'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMechanicalClick(studentChatEnabled ? 'off' : 'on');
+                        onToggleStudentChat(!studentChatEnabled);
+                      }}
+                      className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                        !studentChatEnabled
+                          ? 'bg-[var(--danger-soft)] text-[var(--danger-text)] border-[var(--danger)]/45 font-semibold'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Chat: {studentChatEnabled ? 'Open' : 'Paused'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMechanicalClick('on');
+                        onToggleBlackboardRestricted(!blackboardRestricted);
+                      }}
+                      className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                        blackboardRestricted
+                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] font-semibold'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+                      }`}
+                    >
+                      <PenLine className="w-3.5 h-3.5" />
+                      <span>Board: {blackboardRestricted ? 'Prof/TA' : 'Everyone'}</span>
+                    </button>
+
+                    {!confirmEndSession ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playMechanicalClick('off');
+                          setConfirmEndSession(true);
+                        }}
+                        className="min-h-[34px] px-2.5 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger)]/45 hover:bg-[var(--danger)] hover:text-white text-xs font-semibold text-[var(--danger-text)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                        <span>End Session</span>
+                      </button>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playMechanicalClick('off');
+                            setConfirmEndSession(false);
+                            onEndSessionForEveryone();
+                          }}
+                          className="min-h-[34px] px-1.5 rounded-xl bg-[var(--danger)] hover:bg-[var(--danger-hover)] text-[11px] font-semibold text-white cursor-pointer"
+                        >
+                          End All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmEndSession(false)}
+                          className="min-h-[34px] px-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
+              ) : (
+                isCohost && (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMechanicalClick('on');
+                        onToggleWaitingRoom(!waitingRoomEnabled);
+                      }}
+                      className={`w-full min-h-[36px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                        waitingRoomEnabled
+                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] font-semibold'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+                      }`}
+                    >
+                      <DoorClosed className="w-3.5 h-3.5" />
+                      <span>Waiting: {waitingRoomEnabled ? 'On' : 'Off'}</span>
+                    </button>
+                  </div>
+                )
               )}
 
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#7E786D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={rosterSearch}
                   onChange={(e) => setRosterSearch(e.target.value)}
-                  placeholder="Filter connected participants..."
-                  aria-label="Filter connected participants"
-                  className="w-full min-h-[38px] pl-8 pr-3 rounded-xl bg-[#1C211E] border border-[#D4943A]/20 text-xs text-[#F4EFE6] placeholder:text-[#7E786D] focus:outline-none focus:border-[#E8AE58]"
+                  placeholder="Search participants..."
+                  aria-label="Search participants"
+                  className="w-full min-h-[38px] pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-1 bg-[#141715] p-1 rounded-xl border border-[#D4943A]/15">
+              <div className="grid grid-cols-3 gap-1 bg-[var(--bg-input)] p-1 rounded-xl border border-[var(--border-subtle)]">
                 {(
                   [
                     { id: 'all', label: `All (${participants.length})` },
@@ -616,8 +757,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                     }}
                     className={`min-h-[32px] px-2 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap truncate cursor-pointer ${
                       rosterFilter === item.id
-                        ? 'bg-[#D4943A] text-[#141715]'
-                        : 'text-[#B7B0A2] hover:text-[#F4EFE6]'
+                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {item.label}
@@ -627,13 +768,13 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto lecture-scroll p-3.5 space-y-3">
-              {/* Waiting Foyer Admission Queue (Host & Co-Host) */}
+              {/* Waiting Room Admission Queue (Host & Co-Host) */}
               {canManageWaitingRoom && waitingGuests.length > 0 && (
-                <div className="bg-[#23201B] border border-[#E8AE58]/50 rounded-xl p-3 space-y-2.5">
+                <div className="bg-[var(--bg-elevated)] border border-[var(--accent)]/40 rounded-xl p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#E8AE58]">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-text)]">
                       <DoorClosed className="w-3.5 h-3.5" />
-                      <span>Waiting Foyer ({waitingGuests.length})</span>
+                      <span>Waiting room ({waitingGuests.length})</span>
                     </div>
                     {waitingGuests.length > 1 && (
                       <button
@@ -642,7 +783,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                           playMechanicalClick('on');
                           onAdmitWaiting('all');
                         }}
-                        className="text-[11px] font-semibold text-[#E8AE58] hover:text-[#F4EFE6] cursor-pointer whitespace-nowrap"
+                        className="text-[11px] font-semibold text-[var(--accent-text)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
                       >
                         Admit All
                       </button>
@@ -652,13 +793,13 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                     {waitingGuests.map((guest) => (
                       <div
                         key={guest.id}
-                        className="flex items-center justify-between gap-2 bg-[#161A18] border border-[#D4943A]/15 rounded-lg p-2"
+                        className="flex items-center justify-between gap-2 bg-[var(--bg-recessed)] border border-[var(--border-subtle)] rounded-lg p-2"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-7 h-7 rounded-full bg-[#2A2F2C] border border-[#D4943A]/35 flex items-center justify-center text-[11px] font-semibold text-[#F4EFE6] shrink-0">
+                          <div className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center text-[11px] font-semibold text-[var(--text-primary)] shrink-0">
                             {guest.initials}
                           </div>
-                          <span className="text-xs font-medium text-[#F4EFE6] truncate">
+                          <span className="text-xs font-medium text-[var(--text-primary)] truncate">
                             {guest.name}
                           </span>
                         </div>
@@ -670,7 +811,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                               onAdmitWaiting(guest.id);
                             }}
                             aria-label={`Admit ${guest.name}`}
-                            className="min-h-[30px] px-2.5 rounded-lg bg-[#D4943A] hover:bg-[#E8AE58] text-[#141715] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Check className="w-3 h-3" />
                             <span>Admit</span>
@@ -682,7 +823,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                               onDeclineWaiting(guest.id);
                             }}
                             aria-label={`Decline ${guest.name}`}
-                            className="min-h-[30px] px-2 rounded-lg bg-[#C84B31]/20 border border-[#C84B31]/40 hover:bg-[#C84B31]/35 text-[#F28B76] text-[11px] font-medium cursor-pointer"
+                            className="min-h-[30px] px-2 rounded-lg bg-[var(--danger-soft)] border border-[var(--danger)]/40 hover:bg-[var(--danger)] hover:text-white text-[var(--danger-text)] text-[11px] font-medium cursor-pointer transition-colors"
                           >
                             Decline
                           </button>
@@ -695,32 +836,32 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
 
               {/* Raised Hand Queue */}
               {raisedHands.length > 0 && rosterFilter !== 'raised' && (
-                <div className="bg-[#23201B] border border-[#D4943A]/30 rounded-xl p-3 space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#E8AE58]">
+                <div className="bg-[var(--bg-elevated)] border border-[var(--border-strong)] rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-text)]">
                     <Hand className="w-3.5 h-3.5" />
-                    <span>Speaking Queue ({raisedHands.length})</span>
+                    <span>Raised hands ({raisedHands.length})</span>
                   </div>
                   <div className="space-y-1">
                     {raisedHands.map((person, index) => (
                       <div
                         key={person.id}
-                        className="flex items-center justify-between text-xs text-[#F4EFE6] py-0.5"
+                        className="flex items-center justify-between text-xs text-[var(--text-primary)] py-0.5"
                       >
                         <span className="truncate">
-                          <span className="font-mono text-[#E8AE58] mr-2">#{index + 1}</span>
+                          <span className="font-mono text-[var(--accent-text)] mr-2">#{index + 1}</span>
                           {person.name}
                           {person.id === selfId ? ' (you)' : ''}
                         </span>
-                        <span className="text-[11px] text-[#E8AE58] shrink-0">Hand raised</span>
+                        <span className="text-[11px] text-[var(--accent-text)] shrink-0">Hand raised</span>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* 56-Seat Connected Participant Rows */}
+              {/* Connected Participant Rows */}
               {filteredRoster.length === 0 ? (
-                <p className="text-xs text-[#B7B0A2] text-center py-8">
+                <p className="text-xs text-[var(--text-secondary)] text-center py-8">
                   No participants match your current filter.
                 </p>
               ) : (
@@ -770,38 +911,38 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                           isOther ? `Click to message ${person.name} privately` : undefined
                         }
                         className={`p-2.5 rounded-xl border transition-colors ${
-                          isOther ? 'cursor-pointer hover:border-[#E8AE58]/60' : ''
+                          isOther ? 'cursor-pointer hover:border-[var(--border-hover)]' : ''
                         } ${
                           isPinned
-                            ? 'bg-[#23201B] border-[#E8AE58]/60'
+                            ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/50'
                             : person.handRaisedAt !== null
-                            ? 'bg-[#23201B] border-[#D4943A]/40'
-                            : 'bg-[#161A18] border-[#D4943A]/10'
+                            ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/35'
+                            : 'bg-[var(--bg-recessed)] border-[var(--border-subtle)]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2.5">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="w-6 text-[11px] font-mono tabular-nums text-[#7E786D] shrink-0">
+                            <span className="w-6 text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
                               {String(seatNumber).padStart(2, '0')}
                             </span>
-                            <div className="w-8 h-8 rounded-full bg-[#2A2F2C] border border-[#D4943A]/30 flex items-center justify-center text-xs font-semibold text-[#F4EFE6] shrink-0">
+                            <div className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center text-xs font-semibold text-[var(--text-primary)] shrink-0">
                               {person.initials}
                             </div>
                             <div className="min-w-0">
-                              <div className="text-sm font-medium text-[#F4EFE6] truncate">
+                              <div className="text-sm font-medium text-[var(--text-primary)] truncate">
                                 {person.name}
                                 {person.id === selfId ? ' (you)' : ''}
                               </div>
-                              <div className="text-[11px] text-[#B7B0A2] flex items-center gap-1.5 flex-wrap">
-                                {person.isHost && <span className="text-[#E8AE58]">Host</span>}
+                              <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5 flex-wrap">
+                                {person.isHost && <span className="text-[var(--accent-text)]">Professor</span>}
                                 {person.isHost && <span aria-hidden="true">·</span>}
                                 {!person.isHost && person.isCohost && (
                                   <>
-                                    <span className="text-[#E8AE58]">Co-Host</span>
+                                    <span className="text-[var(--accent-text)]">TA · Co-Host</span>
                                     <span aria-hidden="true">·</span>
                                   </>
                                 )}
-                                {isPinned && <span className="text-[#E8AE58]">Pinned</span>}
+                                {isPinned && <span className="text-[var(--accent-text)]">Pinned</span>}
                                 {isPinned && <span aria-hidden="true">·</span>}
                                 <span>{roomName}</span>
                               </div>
@@ -814,64 +955,13 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                                 aria-label={`Private message ${person.name}`}
                                 className={`min-h-[26px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 ${
                                   unreadDm > 0
-                                    ? 'bg-[#D4943A] text-[#141715] font-semibold'
-                                    : 'bg-[#23201B] text-[#E8AE58] border border-[#D4943A]/20'
+                                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--accent-text)] border border-[var(--border-strong)]'
                                 }`}
                               >
                                 <MessageSquare className="w-3 h-3" />
                                 <span>{unreadDm > 0 ? unreadDm : 'DM'}</span>
                               </span>
-                            )}
-                            {isHost && isOther && !person.isHost && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  playMechanicalClick(person.isCohost ? 'off' : 'on');
-                                  onSetParticipantCohost(person.id, !person.isCohost);
-                                }}
-                                title={
-                                  person.isCohost
-                                    ? `Remove Co-Host from ${person.name}`
-                                    : `Allow ${person.name} as Co-Host to admit waiting members`
-                                }
-                                aria-label={
-                                  person.isCohost
-                                    ? `Remove Co-Host from ${person.name}`
-                                    : `Make ${person.name} Co-Host`
-                                }
-                                className={`min-h-[28px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                                  person.isCohost
-                                    ? 'bg-[#D4943A] text-[#141715] font-semibold'
-                                    : 'bg-[#23201B] text-[#B7B0A2] border border-[#D4943A]/20 hover:border-[#E8AE58] hover:text-[#F4EFE6]'
-                                }`}
-                              >
-                                <Shield className="w-3 h-3" />
-                                <span>{person.isCohost ? 'Co-Host' : 'Make Co-Host'}</span>
-                              </button>
-                            )}
-                            {isHost && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  playMechanicalClick('on');
-                                  onPinParticipant(isPinned ? null : person.id);
-                                }}
-                                title={isPinned ? 'Unpin speaker' : 'Pin to spotlight'}
-                                aria-label={isPinned ? `Unpin ${person.name}` : `Pin ${person.name}`}
-                                className={`min-w-[28px] min-h-[28px] rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                                  isPinned
-                                    ? 'bg-[#D4943A] text-[#141715]'
-                                    : 'text-[#B7B0A2] hover:text-[#F4EFE6] hover:bg-[#242A26]'
-                                }`}
-                              >
-                                {isPinned ? (
-                                  <PinOff className="w-3.5 h-3.5" />
-                                ) : (
-                                  <Pin className="w-3.5 h-3.5" />
-                                )}
-                              </button>
                             )}
                             {isHost && isOther ? (
                               <button
@@ -887,8 +977,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                                 }
                                 className={`min-h-[28px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
                                   person.micOn
-                                    ? 'bg-[#23201B] text-[#B7B0A2] border border-[#D4943A]/20 hover:border-[#C84B31] hover:text-[#F28B76]'
-                                    : 'bg-[#C84B31]/20 text-[#F28B76] border border-[#C84B31]/40 hover:bg-[#D4943A] hover:text-[#141715] hover:border-[#D4943A]'
+                                    ? 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-strong)] hover:border-[var(--danger)] hover:text-[var(--danger-text)]'
+                                    : 'bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger)]/40 hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] hover:border-[var(--accent)]'
                                 }`}
                               >
                                 {person.micOn ? (
@@ -904,38 +994,129 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                                 )}
                               </button>
                             ) : person.micOn ? (
-                              <Mic className="w-3.5 h-3.5 text-[#B7B0A2]" aria-label="Mic on" />
+                              <Mic className="w-3.5 h-3.5 text-[var(--text-secondary)]" aria-label="Mic on" />
                             ) : (
                               <MicOff
-                                className="w-3.5 h-3.5 text-[#C84B31]"
+                                className="w-3.5 h-3.5 text-[var(--danger)]"
                                 aria-label="Mic muted"
                               />
                             )}
                             {person.camOn ? (
                               <Video
-                                className="w-3.5 h-3.5 text-[#B7B0A2]"
+                                className="w-3.5 h-3.5 text-[var(--text-secondary)]"
                                 aria-label="Camera on"
                               />
                             ) : (
                               <VideoOff
-                                className="w-3.5 h-3.5 text-[#7E786D]"
+                                className="w-3.5 h-3.5 text-[var(--text-muted)]"
                                 aria-label="Camera off"
                               />
                             )}
                           </div>
                         </div>
 
+                        {/* Professor per-seat actions */}
+                        {isHost && isOther && !person.isHost && (() => {
+                          const canBoard =
+                            person.canUseBlackboard ?? !blackboardRestricted;
+                          return (
+                            <div className="mt-2 pt-1.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-1.5 pl-8">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playMechanicalClick(person.isCohost ? 'off' : 'on');
+                                  onSetParticipantCohost(person.id, !person.isCohost);
+                                }}
+                                aria-label={
+                                  person.isCohost
+                                    ? `Remove Teaching Assistant from ${person.name}`
+                                    : `Appoint ${person.name} as Teaching Assistant`
+                                }
+                                className={`min-h-[26px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                  person.isCohost
+                                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                <Shield className="w-3 h-3" />
+                                <span>{person.isCohost ? 'TA' : 'Appoint TA'}</span>
+                              </button>
+
+                              {!person.isCohost && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playMechanicalClick(canBoard ? 'off' : 'on');
+                                    onSetParticipantBlackboard(person.id, !canBoard);
+                                  }}
+                                  aria-label={
+                                    canBoard
+                                      ? `Disable blackboard for ${person.name}`
+                                      : `Allow blackboard for ${person.name}`
+                                  }
+                                  className={`min-h-[26px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                    canBoard
+                                      ? 'bg-[var(--bg-elevated)] text-[var(--accent-text)] border border-[var(--accent)]/35 hover:border-[var(--accent)]'
+                                      : 'bg-[var(--bg-input)] text-[var(--text-muted)] border border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  <PenLine className="w-3 h-3" />
+                                  <span>{canBoard ? 'Board On' : 'Board Off'}</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playMechanicalClick('on');
+                                  onPinParticipant(isPinned ? null : person.id);
+                                }}
+                                aria-label={isPinned ? `Unpin ${person.name}` : `Pin ${person.name}`}
+                                className={`min-h-[26px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                  isPinned
+                                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-strong)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {isPinned ? (
+                                  <PinOff className="w-3 h-3" />
+                                ) : (
+                                  <Pin className="w-3 h-3" />
+                                )}
+                                <span>{isPinned ? 'Unpin' : 'Pin'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playMechanicalClick('off');
+                                  onRemoveParticipant(person.id);
+                                }}
+                                aria-label={`Remove ${person.name} from class`}
+                                className="ml-auto min-h-[26px] px-2 rounded-lg bg-[var(--danger-soft)] border border-[var(--danger)]/35 hover:bg-[var(--danger)] hover:text-white text-[var(--danger-text)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <UserX className="w-3 h-3" />
+                                <span>Remove</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
+
                         {/* Connection status & Raise Hand status line */}
-                        <div className="mt-2 pt-1.5 border-t border-[#D4943A]/10 flex items-center justify-between gap-2 text-[11px] pl-8">
+                        <div className="mt-2 pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] pl-8">
                           <span
                             className={`inline-flex items-center gap-1 font-medium ${
                               conn.tone === 'good'
-                                ? 'text-[#82C99E]'
+                                ? 'text-[var(--success-text)]'
                                 : conn.tone === 'pending'
-                                ? 'text-[#E8AE58]'
+                                ? 'text-[var(--accent-text)]'
                                 : conn.tone === 'down'
-                                ? 'text-[#F28B76]'
-                                : 'text-[#B7B0A2]'
+                                ? 'text-[var(--danger-text)]'
+                                : 'text-[var(--text-secondary)]'
                             }`}
                           >
                             {conn.tone === 'good' && <Wifi className="w-3 h-3" />}
@@ -948,8 +1129,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                           <span
                             className={`inline-flex items-center gap-1 font-medium ${
                               person.handRaisedAt !== null
-                                ? 'text-[#E8AE58]'
-                                : 'text-[#7E786D]'
+                                ? 'text-[var(--accent-text)]'
+                                : 'text-[var(--text-muted)]'
                             }`}
                           >
                             <Hand className="w-3 h-3" />
@@ -974,16 +1155,16 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
       {openTab === 'breakouts' && (
         <div className="flex-1 overflow-y-auto lecture-scroll p-4 space-y-5">
           {isHost && (
-            <div className="bg-[#23201B] border border-[#D4943A]/25 rounded-xl p-3.5 space-y-3">
-              <div className="text-xs font-semibold text-[#E8AE58]">
-                Host Breakout Controls
+            <div className="bg-[var(--bg-elevated)] border border-[var(--border-strong)] rounded-xl p-3.5 space-y-3">
+              <div className="text-xs font-semibold text-[var(--accent-text)]">
+                Breakout Controls
               </div>
 
               {breakoutRooms.length === 0 ? (
                 <>
                   <div className="flex items-center justify-between gap-3">
-                    <label htmlFor="breakout-count" className="text-xs text-[#F4EFE6]">
-                      Study Rooms (2–8)
+                    <label htmlFor="breakout-count" className="text-xs text-[var(--text-primary)]">
+                      Breakout rooms (2–8)
                     </label>
                     <input
                       id="breakout-count"
@@ -994,18 +1175,18 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                       onChange={(e) =>
                         setRoomCount(Math.min(8, Math.max(2, Number(e.target.value) || 2)))
                       }
-                      className="w-16 min-h-[36px] px-2 rounded-lg bg-[#141715] border border-[#D4943A]/30 text-sm font-mono text-center text-[#F4EFE6]"
+                      className="w-16 min-h-[36px] px-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-strong)] text-sm font-mono text-center text-[var(--text-primary)]"
                     />
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs text-[#B7B0A2] cursor-pointer">
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={autoAssign}
                       onChange={(e) => setAutoAssign(e.target.checked)}
-                      className="accent-[#D4943A]"
+                      className="accent-[var(--accent)]"
                     />
-                    <span>Automatically distribute participants</span>
+                    <span>Automatically assign participants</span>
                   </label>
 
                   <button
@@ -1014,9 +1195,9 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                       playMechanicalClick('on');
                       onCreateBreakouts(roomCount, autoAssign);
                     }}
-                    className="w-full min-h-[42px] rounded-xl bg-[#D4943A] hover:bg-[#E8AE58] text-[#141715] text-xs font-semibold cursor-pointer"
+                    className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] text-xs font-semibold cursor-pointer"
                   >
-                    Open {roomCount} Study Rooms
+                    Open {roomCount} Rooms
                   </button>
                 </>
               ) : (
@@ -1027,10 +1208,10 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                       playMechanicalClick('on');
                       onRecallAllBreakouts();
                     }}
-                    className="min-h-[40px] px-2.5 rounded-xl bg-[#D4943A] hover:bg-[#E8AE58] text-[#141715] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="min-h-[40px] px-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Bell className="w-3.5 h-3.5" />
-                    <span>Recall Bell</span>
+                    <span>Recall All</span>
                   </button>
                   <button
                     type="button"
@@ -1038,7 +1219,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                       playMechanicalClick('off');
                       onCloseAllBreakouts();
                     }}
-                    className="min-h-[40px] px-2.5 rounded-xl bg-[#C84B31]/20 border border-[#C84B31]/40 hover:bg-[#C84B31]/30 text-[#F4EFE6] text-xs font-semibold cursor-pointer"
+                    className="min-h-[40px] px-2.5 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger)]/40 hover:bg-[var(--danger)] hover:text-white text-[var(--danger-text)] text-xs font-semibold cursor-pointer transition-colors"
                   >
                     Close Rooms
                   </button>
@@ -1049,10 +1230,10 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
 
           {/* Main Hall card */}
           <div className="space-y-2.5">
-            <div className="p-3.5 rounded-xl bg-[#161A18] border border-[#D4943A]/20 flex items-center justify-between gap-3">
+            <div className="p-3.5 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <div>
-                <div className="text-sm font-medium text-[#F4EFE6]">Main Lecture Hall</div>
-                <div className="text-xs text-[#B7B0A2] tabular-nums">
+                <div className="text-sm font-medium text-[var(--text-primary)]">Main Hall</div>
+                <div className="text-xs text-[var(--text-secondary)] tabular-nums">
                   {participants.filter((p) => p.breakoutRoomId === null).length} participants
                 </div>
               </div>
@@ -1063,20 +1244,20 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                     playMechanicalClick('on');
                     onSwitchBreakout(null);
                   }}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#D4943A] text-[#141715] text-xs font-semibold cursor-pointer"
+                  className="min-h-[38px] px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold cursor-pointer"
                 >
                   Return
                 </button>
               ) : (
-                <span className="text-xs font-medium text-[#E8AE58]">Active</span>
+                <span className="text-xs font-medium text-[var(--accent-text)]">Active</span>
               )}
             </div>
 
             {breakoutRooms.length === 0 ? (
-              <p className="text-xs text-[#B7B0A2] text-center py-6">
+              <p className="text-xs text-[var(--text-secondary)] text-center py-6">
                 {isHost
-                  ? 'Open study rooms above to split the class into small discussion groups.'
-                  : 'No breakout study rooms are open yet. The host can open rooms anytime.'}
+                  ? 'Open breakout rooms above to split the class into smaller groups.'
+                  : 'No breakout rooms are open yet. The professor can open rooms anytime.'}
               </p>
             ) : (
               breakoutRooms.map((room) => {
@@ -1087,19 +1268,19 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                     key={room.id}
                     className={`p-3.5 rounded-xl border space-y-2.5 ${
                       isHere
-                        ? 'bg-[#23201B] border-[#E8AE58]'
-                        : 'bg-[#161A18] border-[#D4943A]/15'
+                        ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/60'
+                        : 'bg-[var(--bg-recessed)] border-[var(--border-subtle)]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <div className="text-sm font-medium text-[#F4EFE6]">{room.name}</div>
-                        <div className="text-xs text-[#B7B0A2] tabular-nums">
+                        <div className="text-sm font-medium text-[var(--text-primary)]">{room.name}</div>
+                        <div className="text-xs text-[var(--text-secondary)] tabular-nums">
                           {members.length} {members.length === 1 ? 'member' : 'members'}
                         </div>
                       </div>
                       {isHere ? (
-                        <span className="text-xs font-medium text-[#E8AE58]">Active</span>
+                        <span className="text-xs font-medium text-[var(--accent-text)]">Active</span>
                       ) : (
                         <button
                           type="button"
@@ -1107,7 +1288,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                             playMechanicalClick('on');
                             onSwitchBreakout(room.id);
                           }}
-                          className="min-h-[38px] px-3 rounded-lg border border-[#D4943A]/35 text-[#E8AE58] hover:bg-[#D4943A]/15 text-xs font-semibold cursor-pointer"
+                          className="min-h-[38px] px-3 rounded-lg border border-[var(--border-strong)] text-[var(--accent-text)] hover:bg-[var(--bg-elevated)] text-xs font-semibold cursor-pointer"
                         >
                           Join
                         </button>
@@ -1115,7 +1296,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                     </div>
 
                     {members.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 text-xs text-[#B7B0A2]">
+                      <div className="flex flex-wrap gap-1.5 text-xs text-[var(--text-secondary)]">
                         {members.map((m, idx) => (
                           <span key={m.id}>
                             {m.name}
@@ -1131,13 +1312,13 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
 
             {/* Host individual participant assignment */}
             {isHost && breakoutRooms.length > 0 && (
-              <div className="pt-3 border-t border-[#D4943A]/15 space-y-2">
-                <div className="text-xs font-medium text-[#B7B0A2]">Assign Seats</div>
+              <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+                <div className="text-xs font-medium text-[var(--text-secondary)]">Assign People</div>
                 {participants
                   .filter((p) => p.id !== selfId)
                   .map((p) => (
                     <div key={p.id} className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-[#F4EFE6] truncate">{p.name}</span>
+                      <span className="text-[var(--text-primary)] truncate">{p.name}</span>
                       <select
                         value={p.breakoutRoomId ?? 'main'}
                         onChange={(e) =>
@@ -1146,7 +1327,7 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                             e.target.value === 'main' ? null : e.target.value,
                           )
                         }
-                        className="min-h-[34px] px-2 rounded-lg bg-[#141715] border border-[#D4943A]/25 text-xs text-[#F4EFE6]"
+                        className="min-h-[34px] px-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
                       >
                         <option value="main">Main Hall</option>
                         {breakoutRooms.map((r) => (
@@ -1163,45 +1344,44 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
         </div>
       )}
 
-      {/* SECURITY & AUDIO SETTINGS TAB */}
+      {/* PRIVACY & SOUND SETTINGS TAB */}
       {openTab === 'security' && (
         <div className="flex-1 overflow-y-auto lecture-scroll p-4 space-y-4">
-          <div className="p-4 rounded-xl bg-[#161A18] border border-[#D4943A]/25 space-y-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#E8AE58]">
+          <div className="p-4 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] space-y-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--accent-text)]">
               <ShieldCheck className="w-4 h-4" />
-              <span>End-to-End Encrypted Session</span>
+              <span>Encrypted Main Hall</span>
             </div>
-            <p className="text-xs text-[#B7B0A2] leading-relaxed">
-              Audio & video streams are encrypted peer-to-peer via WebRTC DTLS-SRTP. Chat messages,
-              chalkboard strokes, and emoji reactions are sealed client-side with AES-256-GCM using
-              an ECDH P-256 exchanged room key.
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              Audio and video stay peer-to-peer between participants. Messages, blackboard drawings,
+              and reactions are encrypted before leaving your device.
             </p>
             <div className="pt-2">
-              <div className="text-[11px] text-[#B7B0A2] mb-1">Session Safety Fingerprint</div>
-              <div className="px-3 py-2.5 rounded-lg bg-[#141715] border border-[#D4943A]/20 font-mono text-base font-semibold tracking-wider text-[#F4EFE6] text-center tabular-nums">
+              <div className="text-[11px] text-[var(--text-secondary)] mb-1">Verification code</div>
+              <div className="px-3 py-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-strong)] font-mono text-base font-semibold tracking-wider text-[var(--text-primary)] text-center tabular-nums">
                 {safetyFingerprint}
               </div>
-              <p className="text-[11px] text-[#B7B0A2] mt-1.5">
-                Read this code aloud to confirm everyone holds the identical encryption key.
+              <p className="text-[11px] text-[var(--text-secondary)] mt-1.5">
+                Compare this code aloud to confirm everyone is in the same encrypted session.
               </p>
             </div>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#161A18] border border-[#D4943A]/20 flex items-center justify-between gap-3">
+          <div className="p-4 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
             <div>
-              <div className="text-sm font-medium text-[#F4EFE6]">Tactile Lecture SFX</div>
-              <div className="text-xs text-[#B7B0A2]">
-                Bakelite switch clicks, desk bell, and entrance chime
+              <div className="text-sm font-medium text-[var(--text-primary)]">Sound Alerts</div>
+              <div className="text-xs text-[var(--text-secondary)]">
+                Chimes for hand raises, arrivals, and new messages
               </div>
             </div>
             <button
               type="button"
               onClick={onToggleSfx}
-              aria-label={sfxEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              aria-label={sfxEnabled ? 'Mute sound alerts' : 'Enable sound alerts'}
               className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
                 sfxEnabled
-                  ? 'bg-[#D4943A] text-[#141715] border-[#D4943A]'
-                  : 'bg-[#141715] text-[#B7B0A2] border-[#D4943A]/25'
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)]'
+                  : 'bg-[var(--bg-input)] text-[var(--text-secondary)] border-[var(--border-strong)]'
               }`}
             >
               {sfxEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}

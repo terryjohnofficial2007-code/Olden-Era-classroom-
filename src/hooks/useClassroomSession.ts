@@ -4,6 +4,7 @@ import {
   CameraFilterId,
   ChalkPage,
   ChalkStroke,
+  ClassroomRole,
   ClientWsMessage,
   DecryptedChalkEvent,
   DecryptedChatPayload,
@@ -58,12 +59,17 @@ function getOrCreateClientSessionId(): string {
 interface UseClassroomSessionOptions {
   roomCode: string;
   userName: string;
+  role: ClassroomRole;
+  hallTitle?: string;
+  isPublic?: boolean;
+  hostAffiliation?: string;
   initialMicOn: boolean;
   initialCamOn: boolean;
   initialFilter: CameraFilterId;
   localAudioTrack: MediaStreamTrack | null;
   localVideoTrack: MediaStreamTrack | null;
   screenVideoTrack: MediaStreamTrack | null;
+  visiblePeerIds?: string[];
   openDmPeerId?: string | null;
   isRoomChatOpen?: boolean;
   verificationToken: string;
@@ -76,12 +82,17 @@ interface UseClassroomSessionOptions {
 export function useClassroomSession({
   roomCode,
   userName,
+  role,
+  hallTitle,
+  isPublic = false,
+  hostAffiliation,
   initialMicOn,
   initialCamOn,
   initialFilter,
   localAudioTrack,
   localVideoTrack,
   screenVideoTrack,
+  visiblePeerIds = [],
   openDmPeerId = null,
   isRoomChatOpen = false,
   verificationToken,
@@ -92,12 +103,21 @@ export function useClassroomSession({
 }: UseClassroomSessionOptions) {
   const [status, setStatus] = useState<'connecting' | 'waiting' | 'connected' | 'error'>('connecting');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [terminalReason, setTerminalReason] = useState<
+    'declined' | 'kicked' | 'ended' | 'locked' | 'host-exists' | 'removed' | 'error' | null
+  >(null);
   const [selfId, setSelfId] = useState<string | null>(null);
+  const [resolvedHallTitle, setResolvedHallTitle] = useState<string>(
+    hallTitle?.trim() || 'Main Hall',
+  );
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [breakoutRooms, setBreakoutRooms] = useState<BreakoutRoom[]>([]);
   const [pinnedParticipantId, setPinnedParticipantId] = useState<string | null>(null);
   const [waitingRoomEnabled, setWaitingRoomEnabled] = useState(false);
   const [waitingGuests, setWaitingGuests] = useState<WaitingGuest[]>([]);
+  const [roomLocked, setRoomLocked] = useState(false);
+  const [studentChatEnabled, setStudentChatEnabled] = useState(true);
+  const [blackboardRestricted, setBlackboardRestricted] = useState(false);
   const [chatMessages, setChatMessages] = useState<(DecryptedChatPayload & { scopeId: string })[]>([]);
   const [directMessages, setDirectMessages] = useState<Map<string, DirectMessage[]>>(new Map());
   const [unreadDmCounts, setUnreadDmCounts] = useState<Map<string, number>>(new Map());
@@ -170,6 +190,15 @@ export function useClassroomSession({
   const reconnectPeerTimersRef = useRef<Map<string, number>>(new Map());
   const participantsRef = useRef<Participant[]>([]);
   participantsRef.current = participants;
+
+  const visiblePeerIdsKey = visiblePeerIds.join(',');
+  const visiblePeerIdSet = useMemo(() => new Set(visiblePeerIds), [visiblePeerIdsKey]);
+  const hallTitleRef = useRef(hallTitle);
+  hallTitleRef.current = hallTitle;
+  const isPublicRef = useRef(isPublic);
+  isPublicRef.current = isPublic;
+  const hostAffiliationRef = useRef(hostAffiliation);
+  hostAffiliationRef.current = hostAffiliation;
 
   const localAudioTrackRef = useRef<MediaStreamTrack | null>(localAudioTrack);
   const localVideoTrackRef = useRef<MediaStreamTrack | null>(localVideoTrack);
@@ -502,25 +531,86 @@ export function useClassroomSession({
     const sameScopePeers = participants.filter(
       (p) => p.id !== selfId && (p.breakoutRoomId ?? 'main') === currentScopeId,
     );
-    const allowedIds = new Set(sameScopePeers.map((p) => p.id));
 
-    // Close connections for peers no longer in our breakout/main scope
+    // Comfort scaling for large Main Halls (up to 101 students + professor):
+    // Small seminars (<= 24) use full mesh; larger lectures prioritize professor, TAs,
+    // pinned/speaking/unmuted/raised-hand scholars, and seats visible on the current page.
+    let targetPeers = sameScopePeers;
+    if (sameScopePeers.length > 24) {
+      const me = participants.find((p) => p.id === selfId);
+      const isSelfEducator = Boolean(me?.isHost || me?.isCohost);
+      const maxPeerSlots = isSelfEducator ? 36 : 24;
+      const priority: Participant[] = [];
+      const secondary: Participant[] = [];
+
+      for (const peer of sameScopePeers) {
+        const isPriority =
+          peer.isHost ||
+          Boolean(peer.isCohost) ||
+          peer.id === pinnedParticipantId ||
+          peer.id === activeSpeakerId ||
+          peer.screenSharing ||
+          peer.micOn ||
+          peer.handRaisedAt !== null ||
+          visiblePeerIdSet.has(peer.id);
+        if (isPriority) {
+          priority.push(peer);
+        } else {
+          secondary.push(peer);
+        }
+      }
+      targetPeers = [...priority, ...secondary].slice(0, maxPeerSlots);
+    }
+
+    const allowedIds = new Set(targetPeers.map((p) => p.id));
+
+    // Close connections for peers no longer in our active scope or priority window
     for (const peerId of Array.from(peersRef.current.keys())) {
       if (!allowedIds.has(peerId)) {
         closePeerConnection(peerId);
       }
     }
 
-    // Initiate connection if our ID sorts lower (deterministic initiator avoids double offers)
-    for (const peer of sameScopePeers) {
-      if (selfId < peer.id && !peersRef.current.has(peer.id)) {
+    // Initiate connections (staggered slightly when connecting many peers in large Main Halls)
+    const pendingToInit = targetPeers.filter(
+      (peer) => selfId < peer.id && !peersRef.current.has(peer.id),
+    );
+    const timers: number[] = [];
+    pendingToInit.forEach((peer, index) => {
+      if (pendingToInit.length <= 6) {
         ensurePeerConnection(peer.id);
+      } else {
+        const timerId = window.setTimeout(() => {
+          if (!intentionalLeaveRef.current && !peersRef.current.has(peer.id)) {
+            ensurePeerConnection(peer.id);
+          }
+        }, index * 35);
+        timers.push(timerId);
       }
-    }
-  }, [participants, selfId, currentScopeId, closePeerConnection, ensurePeerConnection]);
+    });
 
-  // Replace or add outgoing audio/video tracks across active WebRTC peers when camera/filter/screen/mic changes
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [
+    participants,
+    selfId,
+    currentScopeId,
+    pinnedParticipantId,
+    activeSpeakerId,
+    visiblePeerIdSet,
+    closePeerConnection,
+    ensurePeerConnection,
+  ]);
+
+  // Replace or add outgoing audio/video tracks & adapt video bitrate smoothly for crowded halls
   useEffect(() => {
+    const scopeCount = participants.filter(
+      (p) => (p.breakoutRoomId ?? 'main') === currentScopeId,
+    ).length;
+    const maxVideoBitrate =
+      scopeCount > 45 ? 180_000 : scopeCount > 18 ? 320_000 : 750_000;
+
     for (const pc of peersRef.current.values()) {
       const senders = pc.getSenders();
       const transceivers = pc.getTransceivers();
@@ -539,6 +629,15 @@ export function useClassroomSession({
         }
         if (videoSender) {
           videoSender.replaceTrack(activeOutgoingVideoTrack).catch(() => {});
+          try {
+            const params = videoSender.getParameters();
+            if (params.encodings && params.encodings.length > 0) {
+              params.encodings[0].maxBitrate = maxVideoBitrate;
+              videoSender.setParameters(params).catch(() => {});
+            }
+          } catch {
+            // Ignore browsers without setParameters bitrate support
+          }
         } else {
           pc.addTrack(activeOutgoingVideoTrack, new MediaStream([activeOutgoingVideoTrack]));
         }
@@ -557,7 +656,7 @@ export function useClassroomSession({
         }
       }
     }
-  }, [activeOutgoingVideoTrack, localAudioTrack]);
+  }, [activeOutgoingVideoTrack, localAudioTrack, participants, currentScopeId]);
 
   // Connect WebSocket & E2EE session lifecycle with keepalive + auto-reconnect
   useEffect(() => {
@@ -627,6 +726,10 @@ export function useClassroomSession({
             type: 'room:join',
             roomCode,
             name: userName,
+            role,
+            title: hallTitleRef.current,
+            isPublic: isPublicRef.current,
+            hostAffiliation: hostAffiliationRef.current,
             micOn: latestMedia.micOn,
             camOn: latestMedia.camOn,
             filter: latestMedia.filter,
@@ -655,6 +758,15 @@ export function useClassroomSession({
                 onVerificationExpiredRef.current?.();
                 break;
               }
+              setTerminalReason(
+                msg.code === 'ROOM_LOCKED'
+                  ? 'locked'
+                  : msg.code === 'HOST_EXISTS'
+                  ? 'host-exists'
+                  : msg.code === 'REMOVED'
+                  ? 'removed'
+                  : 'error',
+              );
               setStatus('error');
               setErrorMessage(msg.message);
               break;
@@ -666,9 +778,21 @@ export function useClassroomSession({
               break;
             }
 
-            case 'room:declined': {
+            case 'room:declined':
+            case 'room:kicked':
+            case 'room:ended': {
               fatalError = true;
               setIsReconnecting(false);
+              for (const peerId of Array.from(peersRef.current.keys())) {
+                closePeerConnection(peerId);
+              }
+              setTerminalReason(
+                msg.type === 'room:kicked'
+                  ? 'kicked'
+                  : msg.type === 'room:ended'
+                  ? 'ended'
+                  : 'declined',
+              );
               setStatus('error');
               setErrorMessage(msg.message);
               break;
@@ -684,11 +808,18 @@ export function useClassroomSession({
 
               selfIdRef.current = msg.selfId;
               setSelfId(msg.selfId);
+              if (msg.hallTitle) {
+                setResolvedHallTitle(msg.hallTitle);
+              }
               setParticipants(msg.participants);
               setBreakoutRooms(msg.breakoutRooms);
               setPinnedParticipantId(msg.pinnedParticipantId);
               setWaitingRoomEnabled(msg.waitingRoomEnabled);
               setWaitingGuests(msg.waitingGuests);
+              setRoomLocked(msg.roomLocked);
+              setStudentChatEnabled(msg.studentChatEnabled);
+              setBlackboardRestricted(msg.blackboardRestricted);
+              setTerminalReason(null);
               prevWaitingIdsRef.current = new Set(msg.waitingGuests.map((g) => g.id));
               setStatus('connected');
               setIsReconnecting(false);
@@ -1031,8 +1162,8 @@ export function useClassroomSession({
               if (msg.participantId === selfIdRef.current) {
                 setRecallBanner(
                   msg.isCohost
-                    ? `${msg.byHostName} assigned you as Co-Host. You can now admit waiting members.`
-                    : `${msg.byHostName} removed your Co-Host role.`,
+                    ? `${msg.byHostName} appointed you as Teaching Assistant (Co-Host).`
+                    : `${msg.byHostName} removed your Teaching Assistant role.`,
                 );
                 window.setTimeout(() => setRecallBanner(null), 4500);
               }
@@ -1052,6 +1183,17 @@ export function useClassroomSession({
               prevWaitingIdsRef.current = new Set(msg.waitingGuests.map((g) => g.id));
               if (hasNewGuest) {
                 playEntranceChime();
+              }
+              break;
+            }
+
+            case 'room:controls-updated': {
+              setRoomLocked(msg.roomLocked);
+              setStudentChatEnabled(msg.studentChatEnabled);
+              setBlackboardRestricted(msg.blackboardRestricted);
+              if (msg.notice) {
+                setRecallBanner(msg.notice);
+                window.setTimeout(() => setRecallBanner(null), 4200);
               }
               break;
             }
@@ -1094,6 +1236,7 @@ export function useClassroomSession({
   }, [
     roomCode,
     userName,
+    role,
     verificationToken,
     sendWs,
     ensurePeerConnection,
@@ -1433,6 +1576,46 @@ export function useClassroomSession({
     [sendWs],
   );
 
+  const removeParticipant = useCallback(
+    (participantId: string) => {
+      sendWs({ type: 'host:remove-participant', participantId });
+    },
+    [sendWs],
+  );
+
+  const toggleRoomLock = useCallback(
+    (locked: boolean) => {
+      sendWs({ type: 'host:toggle-lock', locked });
+    },
+    [sendWs],
+  );
+
+  const toggleStudentChat = useCallback(
+    (enabled: boolean) => {
+      sendWs({ type: 'host:toggle-student-chat', enabled });
+    },
+    [sendWs],
+  );
+
+  const toggleBlackboardRestricted = useCallback(
+    (restricted: boolean) => {
+      sendWs({ type: 'host:toggle-blackboard-access', restricted });
+    },
+    [sendWs],
+  );
+
+  const setParticipantBlackboard = useCallback(
+    (participantId: string, canDraw: boolean) => {
+      sendWs({ type: 'host:set-participant-blackboard', participantId, canDraw });
+    },
+    [sendWs],
+  );
+
+  const endSessionForEveryone = useCallback(() => {
+    intentionalLeaveRef.current = true;
+    sendWs({ type: 'host:end-session' });
+  }, [sendWs]);
+
   const leaveSession = useCallback(() => {
     intentionalLeaveRef.current = true;
     sendWs({ type: 'room:leave' });
@@ -1447,7 +1630,9 @@ export function useClassroomSession({
     status,
     isReconnecting,
     errorMessage,
+    terminalReason,
     selfId,
+    hallTitle: resolvedHallTitle,
     selfParticipant,
     participants,
     maxCapacity: MAX_ROOM_CAPACITY,
@@ -1455,6 +1640,9 @@ export function useClassroomSession({
     pinnedParticipantId,
     waitingRoomEnabled,
     waitingGuests,
+    roomLocked,
+    studentChatEnabled,
+    blackboardRestricted,
     currentScopeId,
     chatMessages,
     directMessages,
@@ -1495,6 +1683,12 @@ export function useClassroomSession({
     toggleWaitingRoom,
     admitWaitingGuest,
     declineWaitingGuest,
+    removeParticipant,
+    toggleRoomLock,
+    toggleStudentChat,
+    toggleBlackboardRestricted,
+    setParticipantBlackboard,
+    endSessionForEveryone,
     leaveSession,
   };
 }

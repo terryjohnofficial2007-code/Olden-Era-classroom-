@@ -8,6 +8,8 @@ export type CameraFilterId =
   | 'golden_hour'
   | 'velvet_bloom';
 
+export type ClassroomRole = 'professor' | 'student';
+
 export type StageViewMode = 'spotlight' | 'gallery' | 'chalkboard';
 
 export type DrawerTab = 'none' | 'chat' | 'people' | 'breakouts' | 'security';
@@ -18,6 +20,7 @@ export interface Participant {
   initials: string;
   isHost: boolean;
   isCohost?: boolean;
+  canUseBlackboard?: boolean;
   micOn: boolean;
   camOn: boolean;
   screenSharing: boolean;
@@ -128,6 +131,18 @@ export interface EntranceNotice {
   timestamp: number;
 }
 
+export interface PublicHallListing {
+  roomCode: string;
+  title: string;
+  hostName: string;
+  hostAffiliation: string;
+  participantCount: number;
+  maxCapacity: number;
+  roomLocked: boolean;
+  waitingRoomEnabled: boolean;
+  createdAt: number;
+}
+
 export interface FloatingReaction {
   id: string;
   emoji: string;
@@ -136,7 +151,9 @@ export interface FloatingReaction {
   timestamp: number;
 }
 
-export const MAX_ROOM_CAPACITY = 56;
+// 101 students + 1 professor = 102 total Main Hall seats
+export const MAX_ROOM_CAPACITY = 102;
+export const MAX_STUDENT_CAPACITY = 101;
 
 export const CAMERA_FILTERS: {
   id: CameraFilterId;
@@ -147,58 +164,58 @@ export const CAMERA_FILTERS: {
 }[] = [
   {
     id: 'natural',
-    label: 'Natural Optics',
-    year: 'Clear',
-    description: 'Unfiltered lens feed',
+    label: 'Original',
+    year: 'Standard',
+    description: 'No filter applied',
     category: 'classic',
   },
   {
     id: 'super8',
-    label: 'Super 8 Sepia',
-    year: '1972',
-    description: 'Warm sepia tone & subtle film grain',
+    label: 'Warm Film',
+    year: 'Classic',
+    description: 'Soft warm tone & gentle contrast',
     category: 'classic',
   },
   {
     id: 'polaroid74',
-    label: "Polaroid '74",
-    year: '1974',
-    description: 'Amber-washed highlights & soft edge vignette',
+    label: 'Soft Amber',
+    year: 'Classic',
+    description: 'Warm highlights & subtle vignette',
     category: 'classic',
   },
   {
     id: 'crt_noir',
-    label: 'CRT Noir',
-    year: '1976',
-    description: 'Monochrome broadcast scanlines & contrast',
+    label: 'Black & White',
+    year: 'Classic',
+    description: 'Clean monochrome tone',
     category: 'classic',
   },
   {
     id: 'porcelain_glow',
-    label: 'Porcelain Glow',
+    label: 'Soft Glow',
     year: 'Beauty',
-    description: 'Soft-focus skin smoothing & luminous studio fill',
+    description: 'Gentle skin smoothing & bright fill',
     category: 'beauty',
   },
   {
     id: 'rose_quartz',
-    label: 'Rose Quartz',
+    label: 'Rosy Glow',
     year: 'Beauty',
-    description: 'Delicate rosy cheek warmth & pearlescent blur',
+    description: 'Subtle rosy warmth & soft focus',
     category: 'beauty',
   },
   {
     id: 'golden_hour',
     label: 'Golden Hour',
     year: 'Beauty',
-    description: 'Sun-kissed radiance & flattering amber softness',
+    description: 'Warm sunlit tone & soft clarity',
     category: 'beauty',
   },
   {
     id: 'velvet_bloom',
-    label: 'Velvet Bloom',
+    label: 'Smooth Matte',
     year: 'Beauty',
-    description: 'Airbrushed matte complexion & gentle peach glow',
+    description: 'Even complexion & gentle warmth',
     category: 'beauty',
   },
 ];
@@ -214,7 +231,11 @@ export type ClientWsMessage =
       filter: CameraFilterId;
       publicKeyJwk: JsonWebKey;
       verificationToken: string;
+      role?: ClassroomRole;
       clientSessionId?: string;
+      title?: string;
+      isPublic?: boolean;
+      hostAffiliation?: string;
     }
   | {
       type: 'room:leave';
@@ -315,6 +336,30 @@ export type ClientWsMessage =
       guestId: string;
     }
   | {
+      type: 'host:remove-participant';
+      participantId: string;
+    }
+  | {
+      type: 'host:toggle-lock';
+      locked: boolean;
+    }
+  | {
+      type: 'host:toggle-student-chat';
+      enabled: boolean;
+    }
+  | {
+      type: 'host:toggle-blackboard-access';
+      restricted: boolean;
+    }
+  | {
+      type: 'host:set-participant-blackboard';
+      participantId: string;
+      canDraw: boolean;
+    }
+  | {
+      type: 'host:end-session';
+    }
+  | {
       type: 'ping';
     };
 
@@ -324,12 +369,17 @@ export type ServerWsMessage =
       type: 'room:joined';
       selfId: string;
       roomCode: string;
+      hallTitle: string;
+      isPublic: boolean;
       maxCapacity: number;
       participants: Participant[];
       breakoutRooms: BreakoutRoom[];
       pinnedParticipantId: string | null;
       waitingRoomEnabled: boolean;
       waitingGuests: WaitingGuest[];
+      roomLocked: boolean;
+      studentChatEnabled: boolean;
+      blackboardRestricted: boolean;
       chalkHistory: EncryptedEnvelope[];
       chatHistory: { senderId: string; envelope: EncryptedEnvelope }[];
     }
@@ -344,8 +394,22 @@ export type ServerWsMessage =
       message: string;
     }
   | {
+      type: 'room:kicked';
+      message: string;
+    }
+  | {
+      type: 'room:ended';
+      message: string;
+    }
+  | {
       type: 'room:error';
-      code: 'ROOM_FULL' | 'INVALID_INPUT' | 'UNAUTHORIZED';
+      code:
+        | 'ROOM_FULL'
+        | 'ROOM_LOCKED'
+        | 'HOST_EXISTS'
+        | 'REMOVED'
+        | 'INVALID_INPUT'
+        | 'UNAUTHORIZED';
       message: string;
     }
   | {
@@ -442,6 +506,13 @@ export type ServerWsMessage =
       type: 'waiting-room:updated';
       waitingRoomEnabled: boolean;
       waitingGuests: WaitingGuest[];
+    }
+  | {
+      type: 'room:controls-updated';
+      roomLocked: boolean;
+      studentChatEnabled: boolean;
+      blackboardRestricted: boolean;
+      notice?: string;
     }
   | {
       type: 'pong';

@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   Eraser,
+  Lock,
   PenTool,
   Plus,
   RotateCcw,
@@ -14,6 +15,7 @@ import { playMechanicalClick } from '../utils/sound';
 
 interface ChalkboardPanelProps {
   selfId: string;
+  canDraw?: boolean;
   pages: ChalkPage[];
   activePageId: string;
   onSelectPage: (pageId: string) => void;
@@ -38,6 +40,7 @@ const WIDTH_OPTIONS = [
 
 export const ChalkboardPanel: React.FC<ChalkboardPanelProps> = ({
   selfId,
+  canDraw = true,
   pages,
   activePageId,
   onSelectPage,
@@ -179,13 +182,14 @@ export const ChalkboardPanel: React.FC<ChalkboardPanelProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!canDraw) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     drawingPointsRef.current = [getNormalizedPoint(e)];
     redrawImmediate();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawingPointsRef.current) return;
+    if (!canDraw || !drawingPointsRef.current) return;
     drawingPointsRef.current.push(getNormalizedPoint(e));
     redrawImmediate();
   };
@@ -193,7 +197,7 @@ export const ChalkboardPanel: React.FC<ChalkboardPanelProps> = ({
   const finishStroke = () => {
     const points = drawingPointsRef.current;
     drawingPointsRef.current = null;
-    if (!points || points.length === 0 || !currentPage) return;
+    if (!canDraw || !points || points.length === 0 || !currentPage) return;
 
     const stroke: ChalkStroke = {
       id: `${selfId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -248,9 +252,9 @@ export const ChalkboardPanel: React.FC<ChalkboardPanelProps> = ({
   };
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#1C211E] border border-[#D4943A]/30 rounded-2xl overflow-hidden">
+    <div className="w-full h-full flex flex-col bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl overflow-hidden">
       {/* Chalkboard header & multi-page controls */}
-      <div className="px-3 sm:px-4 py-2.5 bg-[#23201B] border-b border-[#D4943A]/20 flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3 sm:px-4 py-2.5 bg-[var(--bg-header)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -262,11 +266,11 @@ export const ChalkboardPanel: React.FC<ChalkboardPanelProps> = ({
             }}
             disabled={activeIndex <= 0}
             aria-label="Previous lesson page"
-            className="min-w-[36px] min-h-[36px] rounded-lg border border-[#D4943A]/20 flex items-center justify-center text-[#F4EFE6] disabled:opacity-35 hover:bg-[#2F2B24] cursor-pointer"
+            className="min-w-[36px] min-h-[36px] rounded-lg border border-[var(--border-strong)] flex items-center justify-center text-[var(--text-primary)] disabled:opacity-35 hover:bg-[var(--bg-elevated)] cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="text-xs font-mono tabular-nums text-[#F4EFE6] px-1.5 whitespace-nowrap">
+          <span className="text-xs font-mono tabular-nums text-[var(--text-primary)] px-1.5 whitespace-nowrap">
             Page {activeIndex + 1} / {pages.length}
           </span>
           <button
@@ -279,116 +283,129 @@ export const ChalkboardPanel: React.FC<ChalkboardPanelProps> = ({
             }}
             disabled={activeIndex >= pages.length - 1}
             aria-label="Next lesson page"
-            className="min-w-[36px] min-h-[36px] rounded-lg border border-[#D4943A]/20 flex items-center justify-center text-[#F4EFE6] disabled:opacity-35 hover:bg-[#2F2B24] cursor-pointer"
+            className="min-w-[36px] min-h-[36px] rounded-lg border border-[var(--border-strong)] flex items-center justify-center text-[var(--text-primary)] disabled:opacity-35 hover:bg-[var(--bg-elevated)] cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              playMechanicalClick('on');
-              onAddPage();
-            }}
-            className="min-h-[36px] px-2.5 rounded-lg bg-[#D4943A]/15 border border-[#D4943A]/35 text-[#E8AE58] hover:bg-[#D4943A]/25 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Page</span>
-          </button>
+          {canDraw && (
+            <button
+              type="button"
+              onClick={() => {
+                playMechanicalClick('on');
+                onAddPage();
+              }}
+              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent-text)] hover:opacity-90 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Page</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
-          {/* Colors */}
-          <div className="flex items-center gap-1 mr-1">
-            {CHALK_COLORS.map((swatch) => {
-              const selected = tool === 'chalk' && chalkColor === swatch.value;
-              return (
-                <button
-                  key={swatch.value}
-                  type="button"
-                  title={swatch.label}
-                  aria-label={swatch.label}
-                  onClick={() => {
-                    playMechanicalClick('on');
-                    setTool('chalk');
-                    setChalkColor(swatch.value);
-                  }}
-                  className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
-                    selected ? 'border-[#E8AE58] scale-110' : 'border-transparent opacity-80 hover:opacity-100'
-                  }`}
-                  style={{ backgroundColor: swatch.value }}
-                />
-              );
-            })}
-          </div>
+          {canDraw ? (
+            <>
+              {/* Colors */}
+              <div className="flex items-center gap-1 mr-1">
+                {CHALK_COLORS.map((swatch) => {
+                  const selected = tool === 'chalk' && chalkColor === swatch.value;
+                  return (
+                    <button
+                      key={swatch.value}
+                      type="button"
+                      title={swatch.label}
+                      aria-label={swatch.label}
+                      onClick={() => {
+                        playMechanicalClick('on');
+                        setTool('chalk');
+                        setChalkColor(swatch.value);
+                      }}
+                      className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
+                        selected
+                          ? 'border-[var(--accent)] scale-110'
+                          : 'border-black/15 opacity-85 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: swatch.value }}
+                    />
+                  );
+                })}
+              </div>
 
-          {/* Brush width */}
-          <div className="hidden sm:flex items-center gap-1 bg-[#141715] p-0.5 rounded-lg border border-[#D4943A]/15">
-            {WIDTH_OPTIONS.map((opt) => (
+              {/* Brush width */}
+              <div className="hidden sm:flex items-center gap-1 bg-[var(--bg-recessed)] p-0.5 rounded-lg border border-[var(--border-strong)]">
+                {WIDTH_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => {
+                      playMechanicalClick('on');
+                      setStrokeWidth(opt.value);
+                    }}
+                    className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                      strokeWidth === opt.value
+                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
               <button
-                key={opt.label}
                 type="button"
                 onClick={() => {
                   playMechanicalClick('on');
-                  setStrokeWidth(opt.value);
+                  setTool(tool === 'eraser' ? 'chalk' : 'eraser');
                 }}
-                className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                  strokeWidth === opt.value
-                    ? 'bg-[#D4943A] text-[#141715]'
-                    : 'text-[#B7B0A2] hover:text-[#F4EFE6]'
+                aria-label={tool === 'eraser' ? 'Switch to chalk' : 'Switch to eraser'}
+                className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  tool === 'eraser'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)]'
+                    : 'border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                 }`}
               >
-                {opt.label}
+                {tool === 'eraser' ? <PenTool className="w-3.5 h-3.5" /> : <Eraser className="w-3.5 h-3.5" />}
+                <span className="hidden md:inline">{tool === 'eraser' ? 'Chalk' : 'Eraser'}</span>
               </button>
-            ))}
-          </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              playMechanicalClick('on');
-              setTool(tool === 'eraser' ? 'chalk' : 'eraser');
-            }}
-            aria-label={tool === 'eraser' ? 'Switch to chalk' : 'Switch to eraser'}
-            className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-              tool === 'eraser'
-                ? 'bg-[#E8AE58] text-[#141715] border-[#E8AE58]'
-                : 'border-[#D4943A]/20 text-[#F4EFE6] hover:bg-[#2F2B24]'
-            }`}
-          >
-            {tool === 'eraser' ? <PenTool className="w-3.5 h-3.5" /> : <Eraser className="w-3.5 h-3.5" />}
-            <span className="hidden md:inline">{tool === 'eraser' ? 'Chalk' : 'Eraser'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!currentPage) return;
+                  playMechanicalClick('off');
+                  onUndoStroke(currentPage.id);
+                }}
+                aria-label="Undo last stroke"
+                className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center justify-center cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!currentPage) return;
-              playMechanicalClick('off');
-              onUndoStroke(currentPage.id);
-            }}
-            aria-label="Undo last stroke"
-            className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-[#D4943A]/20 text-[#F4EFE6] hover:bg-[#2F2B24] inline-flex items-center justify-center cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (!currentPage) return;
-              playMechanicalClick('off');
-              onClearPage(currentPage.id);
-            }}
-            aria-label="Clear chalkboard page"
-            className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-[#D4943A]/20 text-[#F4EFE6] hover:bg-[#C84B31]/25 hover:border-[#C84B31]/50 inline-flex items-center justify-center cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!currentPage) return;
+                  playMechanicalClick('off');
+                  onClearPage(currentPage.id);
+                }}
+                aria-label="Clear chalkboard page"
+                className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--danger-soft)] hover:border-[var(--danger)]/45 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-recessed)] border border-[var(--border-strong)] text-[11px] font-medium text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+              <Lock className="w-3 h-3 text-[var(--accent-text)]" />
+              <span>View Only</span>
+            </span>
+          )}
 
           <button
             type="button"
             onClick={handleExportPng}
-            className="min-h-[36px] px-2.5 rounded-lg bg-[#D4943A] hover:bg-[#E8AE58] text-[#141715] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="min-h-[36px] px-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export PNG</span>
@@ -404,13 +421,15 @@ export const ChalkboardPanel: React.FC<ChalkboardPanelProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={finishStroke}
           onPointerCancel={finishStroke}
-          className="w-full h-full block cursor-crosshair"
+          className={`w-full h-full block ${canDraw ? 'cursor-crosshair' : 'cursor-default'}`}
         />
 
         {currentPage && currentPage.strokes.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <p className="text-sm text-[#F4F1EA]/35 font-medium">
-              Draw directly on the slate — synced end-to-end across your class
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center">
+            <p className="text-sm text-[#F4F1EA]/40 font-medium">
+              {canDraw
+                ? 'Draw or write on the board — synced live with your class'
+                : 'Viewing blackboard — drawing is currently limited by the professor'}
             </p>
           </div>
         )}
