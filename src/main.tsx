@@ -1,21 +1,22 @@
 import {createRoot} from 'react-dom/client';
+import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
+import {ErrorBoundary} from './components/ErrorBoundary.tsx';
+import {OfflineIndicator} from './components/OfflineIndicator.tsx';
 import './index.css';
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then((registrations) => {
-    for (const registration of registrations) {
-      void registration.unregister();
-    }
-  }).catch(() => {});
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  registerSW({
+    immediate: true,
+    onRegisterError() {
+      // Ignore registration issues in restricted embedded contexts
+    },
+  });
 }
 
-if ('caches' in window) {
-  caches.keys().then((keys) => {
-    for (const key of keys) {
-      void caches.delete(key);
-    }
-  }).catch(() => {});
-}
-
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <App />
+    <OfflineIndicator />
+  </ErrorBoundary>,
+);

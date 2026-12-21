@@ -1,0 +1,215 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model (matches /firebase-blueprint.json)
+    // ===============================================================
+    //
+    // Collection: /users/{userId}
+    // Document ID: userId (Firebase Auth UID)
+    // Fields:
+    //   - uid: string (immutable, == request.auth.uid)
+    //   - displayName: string (1..60 chars)
+    //   - affiliation: string (0..80 chars)
+    //   - rolePreference: string ('student' | 'professor' | 'both')
+    //   - videoQuality: string ('auto' | '480p' | '720p' | '1080p')
+    //   - preferredTheme: string ('light' | 'dark')
+    //   - createdAt: timestamp (immutable, == request.time on create)
+    //   - updatedAt: timestamp (== request.time)
+    //
+    // Collection: /users/{userId}/private/{docId}
+    // Document ID: 'account' (isolated PII)
+    // Fields:
+    //   - uid: string (immutable, == request.auth.uid)
+    //   - email: string (3..160 chars)
+    //   - createdAt: timestamp (immutable, == request.time on create)
+    //   - updatedAt: timestamp (== request.time)
+    //
+    // Collection: /users/{userId}/savedHalls/{hallId}
+    // Document ID: hallId (3..24 chars matching ^[a-z0-9-]+$)
+    // Fields:
+    //   - uid: string (immutable, == request.auth.uid)
+    //   - roomCode: string (immutable, == hallId)
+    //   - title: string (1..80 chars)
+    //   - hostName: string (0..60 chars)
+    //   - role: string ('professor' | 'student')
+    //   - lastVisitedAt: timestamp (== request.time)
+    //
+    // ===============================================================
+
+    // Helper Functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 3 && code.size() <= 24 && code.matches('^[a-z0-9-]+$');
+    }
+
+    function validScholarProfileFields(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'affiliation',
+          'rolePreference',
+          'videoQuality',
+          'preferredTheme',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'affiliation',
+          'rolePreference',
+          'videoQuality',
+          'preferredTheme',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.affiliation is string
+        && data.affiliation.size() <= 80
+        && data.rolePreference in ['student', 'professor', 'both']
+        && data.videoQuality in ['auto', '480p', '720p', '1080p']
+        && data.preferredTheme in ['light', 'dark']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validPrivateAccountFields(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validSavedHallFields(data, hallId) {
+      return data.keys().hasAll(['uid', 'roomCode', 'title', 'hostName', 'role', 'lastVisitedAt'])
+        && data.keys().hasOnly(['uid', 'roomCode', 'title', 'hostName', 'role', 'lastVisitedAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && isValidRoomCode(data.roomCode)
+        && data.roomCode == hallId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 80
+        && data.hostName is string
+        && data.hostName.size() <= 60
+        && data.role in ['professor', 'student']
+        && data.lastVisitedAt is timestamp;
+    }
+
+    // Connectivity probe endpoint (non-sensitive, strictly single-doc get for signed-in users)
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // Scholar classroom profile (owner-scoped, no PII, no base64 blobs)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && validScholarProfileFields(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && validScholarProfileFields(request.resource.data)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'affiliation',
+          'rolePreference',
+          'videoQuality',
+          'preferredTheme',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Isolated private PII subcollection (email stored here, never on /users/{userId})
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && docId == 'account';
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && docId == 'account'
+          && validPrivateAccountFields(request.resource.data)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && docId == 'account'
+          && validPrivateAccountFields(request.resource.data)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'email',
+            'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      // Saved / recently visited Main Halls owned by the scholar
+      match /savedHalls/{hallId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidRoomCode(hallId)
+          && (resource == null || resource.data.uid == request.auth.uid);
+        allow list: if isOwner(userId) && isValidId(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidRoomCode(hallId)
+          && validSavedHallFields(request.resource.data, hallId)
+          && request.resource.data.lastVisitedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidRoomCode(hallId)
+          && validSavedHallFields(request.resource.data, hallId)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.roomCode == resource.data.roomCode
+          && request.resource.data.lastVisitedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'title',
+            'hostName',
+            'role',
+            'lastVisitedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidRoomCode(hallId)
+          && resource.data.uid == request.auth.uid;
+      }
+    }
+  }
+}

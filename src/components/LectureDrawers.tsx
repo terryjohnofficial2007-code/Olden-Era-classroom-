@@ -3,8 +3,10 @@ import {
   ArrowLeft,
   Bell,
   Check,
+  ClipboardCheck,
   DoorClosed,
   DoorOpen,
+  Film,
   Hand,
   Lock,
   MessageSquare,
@@ -31,15 +33,22 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AttendancePermissionSet,
   BreakoutRoom,
-  DecryptedChatPayload,
+  ChatMessage,
   DirectMessage,
   DrawerTab,
   MAX_ROOM_CAPACITY,
   Participant,
+  PeerMediaLinkInfo,
   WaitingGuest,
 } from '../types/classroom';
+import { LinkClassification } from '../utils/links';
 import { playMechanicalClick } from '../utils/sound';
+import { AttendanceRegisterPanel } from './AttendanceRegisterPanel';
+import { LectureArchivePanel } from './LectureArchivePanel';
+import { RichMessageText } from './RichMessageText';
+import { ScholarAvatar } from './ScholarAvatar';
 
 interface LectureDrawersProps {
   openTab: DrawerTab;
@@ -49,7 +58,12 @@ interface LectureDrawersProps {
   isHost: boolean;
   isCohost: boolean;
   wsStatus: 'connecting' | 'waiting' | 'connected' | 'error';
+  isReconnecting?: boolean;
+  networkOnline?: boolean;
+  audioOnlyMode?: boolean;
   peerConnectionStates: Map<string, RTCPeerConnectionState>;
+  peerMediaLinks: Map<string, PeerMediaLinkInfo>;
+  onRetryPeerMedia?: (peerId?: string) => void;
   participants: Participant[];
   scopeParticipants: Participant[];
   breakoutRooms: BreakoutRoom[];
@@ -60,7 +74,7 @@ interface LectureDrawersProps {
   studentChatEnabled: boolean;
   blackboardRestricted: boolean;
   currentScopeId: string;
-  chatMessages: (DecryptedChatPayload & { scopeId: string })[];
+  chatMessages: ChatMessage[];
   directMessages: Map<string, DirectMessage[]>;
   unreadDmCounts: Map<string, number>;
   activeDmPeerId: string | null;
@@ -89,6 +103,18 @@ interface LectureDrawersProps {
   onAssignBreakout: (participantId: string, breakoutRoomId: string | null) => void;
   onRecallAllBreakouts: () => void;
   onCloseAllBreakouts: () => void;
+  onSelectLink?: (link: LinkClassification) => void;
+  roomCode: string;
+  hallTitle: string;
+  apiToken: string | null;
+  attendancePermissions: AttendancePermissionSet;
+  attendanceUpdatedTick: number;
+  archiveRefreshSignal?: number;
+  onOpenCloudSettings: () => void;
+  onSetParticipantAttendancePermissions: (
+    participantId: string,
+    permissions: AttendancePermissionSet,
+  ) => void;
 }
 
 export const LectureDrawers: React.FC<LectureDrawersProps> = ({
@@ -99,7 +125,12 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
   isHost,
   isCohost,
   wsStatus,
+  isReconnecting = false,
+  networkOnline = true,
+  audioOnlyMode = false,
   peerConnectionStates,
+  peerMediaLinks,
+  onRetryPeerMedia,
   participants,
   scopeParticipants,
   breakoutRooms,
@@ -139,6 +170,15 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
   onAssignBreakout,
   onRecallAllBreakouts,
   onCloseAllBreakouts,
+  onSelectLink,
+  roomCode,
+  hallTitle,
+  apiToken,
+  attendancePermissions,
+  attendanceUpdatedTick,
+  archiveRefreshSignal = 0,
+  onOpenCloudSettings,
+  onSetParticipantAttendancePermissions,
 }) => {
   const [draft, setDraft] = useState('');
   const [roomCount, setRoomCount] = useState(3);
@@ -146,16 +186,40 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterFilter, setRosterFilter] = useState<'all' | 'raised' | 'scope'>('all');
   const [confirmEndSession, setConfirmEndSession] = useState(false);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const prevChatOpenContextRef = useRef<string>('');
 
   useEffect(() => {
     if (openTab === 'chat') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const ctx = `${openTab}:${activeDmPeerId ?? currentScopeId}`;
+      const contextChanged = prevChatOpenContextRef.current !== ctx;
+      prevChatOpenContextRef.current = ctx;
+      const el = chatScrollRef.current;
+      const nearBottom =
+        !el || el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+      if (contextChanged || nearBottom) {
+        chatEndRef.current?.scrollIntoView({
+          behavior: contextChanged ? 'auto' : 'smooth',
+        });
+      }
+    } else {
+      prevChatOpenContextRef.current = '';
     }
     if (openTab !== 'people') {
       setConfirmEndSession(false);
     }
-  }, [chatMessages, directMessages, activeDmPeerId, openTab]);
+  }, [chatMessages, directMessages, activeDmPeerId, currentScopeId, openTab]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && openTab !== 'none') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [openTab, onClose]);
 
   if (openTab === 'none') return null;
 
@@ -189,6 +253,8 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
 
   const canManageWaitingRoom = isHost || isCohost;
   const canSendChat = isHost || isCohost || studentChatEnabled;
+  const isConnectionPaused = !networkOnline || wsStatus !== 'connected' || isReconnecting;
+  const hasSafetyFingerprint = Boolean(safetyFingerprint && safetyFingerprint !== 'Pending...');
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,6 +267,9 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
       onSendChat(draft);
     }
     setDraft('');
+    requestAnimationFrame(() => {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    });
   };
 
   return (
@@ -213,20 +282,29 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
 
       {/* Drawer Tab Bar */}
       <div className="px-3 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1 overflow-x-auto">
-          {(
-            [
-              { id: 'chat', label: 'Chat', icon: MessageSquare, badge: totalUnreadDms },
-              {
-                id: 'people',
-                label: `People (${participants.length})`,
-                icon: Users,
-                badge: canManageWaitingRoom ? waitingGuests.length : 0,
-              },
-              { id: 'breakouts', label: 'Breakouts', icon: DoorOpen, badge: 0 },
-              { id: 'security', label: 'Privacy', icon: ShieldCheck, badge: 0 },
-            ] as const
-          ).map((tab) => {
+        <div className="flex items-center gap-1 overflow-x-auto lecture-scroll min-w-0">
+          {[
+            { id: 'chat' as const, label: 'Chat', icon: MessageSquare, badge: totalUnreadDms },
+            {
+              id: 'people' as const,
+              label: `People (${participants.length})`,
+              icon: Users,
+              badge: canManageWaitingRoom ? waitingGuests.length : 0,
+            },
+            { id: 'archive' as const, label: 'Archive', icon: Film, badge: 0 },
+            ...(isHost || (isCohost && attendancePermissions.viewAttendance)
+              ? [
+                  {
+                    id: 'attendance' as const,
+                    label: 'Register',
+                    icon: ClipboardCheck,
+                    badge: 0,
+                  },
+                ]
+              : []),
+            { id: 'breakouts' as const, label: 'Breakouts', icon: DoorOpen, badge: 0 },
+            { id: 'security' as const, label: 'Privacy', icon: ShieldCheck, badge: 0 },
+          ].map((tab) => {
             const Icon = tab.icon;
             const active = openTab === tab.id;
             return (
@@ -339,6 +417,20 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
             )}
           </div>
 
+          {isConnectionPaused && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-3.5 py-2 bg-[var(--accent-soft)] border-b border-[var(--accent)]/35 flex items-start gap-2 text-[11px] leading-snug text-[var(--text-primary)] shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[var(--accent-text)] animate-spin shrink-0 mt-0.5" />
+              <span>
+                Connection paused, reconnecting. Recent encrypted messages stay saved here, and
+                anything you send now is queued to deliver automatically.
+              </span>
+            </div>
+          )}
+
           {activeDmPeerId ? (
             <>
               <div className="px-4 py-2 bg-[var(--bg-recessed)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
@@ -362,11 +454,14 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                   </span>
                 </div>
                 <span className="shrink-0">
-                  {activeDmPartner ? 'Encrypted' : 'Left class'}
+                  {activeDmPartner ? 'E2EE · Saved' : 'Left class'}
                 </span>
               </div>
 
-              <div className="flex-1 overflow-y-auto lecture-scroll p-4 space-y-3">
+              <div
+                ref={chatScrollRef}
+                className="flex-1 overflow-y-auto lecture-scroll p-4 space-y-3"
+              >
                 {activeDmMessages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-4 py-10">
                     <Lock className="w-7 h-7 text-[var(--text-muted)] mb-2" />
@@ -374,12 +469,15 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                       Private chat with {activeDmFallbackName}
                     </p>
                     <p className="text-xs text-[var(--text-secondary)] mt-1">
-                      Messages stay encrypted directly between you and {activeDmFallbackName}.
+                      Messages stay end-to-end encrypted directly between you and{' '}
+                      {activeDmFallbackName} for this session.
                     </p>
                   </div>
                 ) : (
                   activeDmMessages.map((msg) => {
                     const mine = msg.senderId === selfId;
+                    const isPending = msg.deliveryStatus === 'pending';
+                    const isFailed = msg.deliveryStatus === 'failed';
                     return (
                       <div
                         key={msg.id}
@@ -402,10 +500,24 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                             mine
                               ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                               : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
-                          }`}
+                          } ${isPending ? 'opacity-80' : ''}`}
                         >
-                          {msg.text}
+                          <RichMessageText
+                            text={msg.text}
+                            mine={mine}
+                            onSelectLink={(cls) => onSelectLink?.(cls)}
+                          />
                         </div>
+                        {isPending && (
+                          <span className="mt-1 text-[10px] text-[var(--text-secondary)]">
+                            Queued encrypted · will send on reconnect
+                          </span>
+                        )}
+                        {isFailed && (
+                          <span className="mt-1 text-[10px] text-[var(--danger-text)]">
+                            Not delivered (recipient left hall)
+                          </span>
+                        )}
                       </div>
                     );
                   })
@@ -425,9 +537,11 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                   placeholder={
                     !canSendChat
                       ? 'Chat is paused by the professor'
-                      : activeDmPartner
-                      ? `Message ${activeDmPartner.name} privately...`
-                      : `${activeDmFallbackName} left the class`
+                      : !activeDmPartner
+                      ? `${activeDmFallbackName} left the class`
+                      : isConnectionPaused
+                      ? `Queue encrypted message for ${activeDmPartner.name}...`
+                      : `Message ${activeDmPartner.name} privately...`
                   }
                   maxLength={800}
                   className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
@@ -444,27 +558,44 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
             </>
           ) : (
             <>
-              <div className="px-4 py-2 bg-[var(--bg-recessed)] border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                <span className="inline-flex items-center gap-1.5">
-                  <Lock className="w-3 h-3 text-[var(--accent-text)]" />
-                  <span>Encrypted · {currentScopeLabel}</span>
+              <div className="px-4 py-2 bg-[var(--bg-recessed)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <Lock className="w-3 h-3 text-[var(--accent-text)] shrink-0" />
+                  <span className="truncate">
+                    E2EE · {currentScopeLabel}
+                    {hasSafetyFingerprint ? ` · ${safetyFingerprint.slice(0, 9)}` : ''}
+                  </span>
                 </span>
-                <span className="tabular-nums">{scopeParticipants.length} present</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playMechanicalClick('on');
+                    onSelectTab('security');
+                  }}
+                  title="View session encryption safety code"
+                  className="tabular-nums shrink-0 text-[var(--accent-text)] hover:underline cursor-pointer"
+                >
+                  {scopeParticipants.length} present
+                </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto lecture-scroll p-4 space-y-3">
+              <div
+                ref={chatScrollRef}
+                className="flex-1 overflow-y-auto lecture-scroll p-4 space-y-3"
+              >
                 {visibleMessages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-4 py-10">
                     <MessageSquare className="w-7 h-7 text-[var(--text-muted)] mb-2" />
                     <p className="text-sm font-medium text-[var(--text-primary)]">No messages yet</p>
                     <p className="text-xs text-[var(--text-secondary)] mt-1">
-                      Messages here are encrypted for {currentScopeLabel}. Tap anyone in People to
-                      message privately.
+                      Messages stay end-to-end encrypted and remembered for this session in{' '}
+                      {currentScopeLabel}. Tap anyone in People to message privately.
                     </p>
                   </div>
                 ) : (
                   visibleMessages.map((msg) => {
                     const mine = msg.senderId === selfId;
+                    const isPending = msg.deliveryStatus === 'pending';
                     return (
                       <div
                         key={msg.id}
@@ -487,10 +618,19 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                             mine
                               ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                               : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
-                          }`}
+                          } ${isPending ? 'opacity-80' : ''}`}
                         >
-                          {msg.text}
+                          <RichMessageText
+                            text={msg.text}
+                            mine={mine}
+                            onSelectLink={(cls) => onSelectLink?.(cls)}
+                          />
                         </div>
+                        {isPending && (
+                          <span className="mt-1 text-[10px] text-[var(--text-secondary)]">
+                            Queued encrypted · will send on reconnect
+                          </span>
+                        )}
                       </div>
                     );
                   })
@@ -508,9 +648,11 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                   disabled={!canSendChat}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={
-                    canSendChat
-                      ? `Message ${currentScopeLabel}...`
-                      : 'Chat is paused by the professor'
+                    !canSendChat
+                      ? 'Chat is paused by the professor'
+                      : isConnectionPaused
+                      ? `Queue encrypted message for ${currentScopeLabel}...`
+                      : `Message ${currentScopeLabel}...`
                   }
                   maxLength={800}
                   className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
@@ -543,26 +685,73 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
 
         const getConnectionInfo = (person: Participant) => {
           if (person.id === selfId) {
+            if (typeof navigator !== 'undefined' && !navigator.onLine) {
+              return { label: 'Offline', tone: 'down' as const, canRetry: false };
+            }
+            if (isReconnecting) {
+              return { label: 'Reconnecting Hall · Chat queuing', tone: 'pending' as const, canRetry: false };
+            }
             if (wsStatus === 'connected') {
-              return { label: 'Connected', tone: 'good' as const };
+              return { label: 'In Hall · Chat Ready', tone: 'good' as const, canRetry: false };
             }
             if (wsStatus === 'connecting') {
-              return { label: 'Connecting', tone: 'pending' as const };
+              return { label: 'Joining Hall…', tone: 'pending' as const, canRetry: false };
             }
-            return { label: 'Disconnected', tone: 'down' as const };
+            return { label: 'Hall Disconnected', tone: 'down' as const, canRetry: false };
+          }
+          if (person.presenceState === 'reconnecting') {
+            return { label: 'Seat Reconnecting', tone: 'down' as const, canRetry: false };
           }
           const personScope = person.breakoutRoomId ?? 'main';
           if (personScope !== currentScopeId) {
-            return { label: 'In Breakout', tone: 'breakout' as const };
+            return { label: 'In Breakout · Chat Ready', tone: 'breakout' as const, canRetry: false };
           }
-          const rtcState = peerConnectionStates.get(person.id);
-          if (rtcState === 'connected') {
-            return { label: 'Connected', tone: 'good' as const };
+          const mediaInfo = peerMediaLinks.get(person.id);
+          const rtcState = mediaInfo?.rtcState ?? peerConnectionStates.get(person.id);
+          if (mediaInfo?.status === 'standby') {
+            return { label: 'In Hall · A/V Standby', tone: 'breakout' as const, canRetry: false };
           }
-          if (rtcState === 'disconnected' || rtcState === 'failed' || rtcState === 'closed') {
-            return { label: 'Reconnecting', tone: 'down' as const };
+          if (mediaInfo?.status === 'failed') {
+            return {
+              label: audioOnlyMode ? 'In Hall · Audio Failed' : 'In Hall · A/V Failed',
+              tone: 'down' as const,
+              canRetry: true,
+            };
           }
-          return { label: 'Connecting', tone: 'pending' as const };
+          if (mediaInfo?.isUnstable && mediaInfo?.status === 'connected') {
+            return {
+              label: audioOnlyMode ? 'In Hall · Audio Unstable' : 'In Hall · Unstable A/V',
+              tone: 'pending' as const,
+              canRetry: true,
+            };
+          }
+          if (
+            mediaInfo?.status === 'connected' ||
+            (rtcState === 'connected' && mediaInfo?.status !== 'reconnecting')
+          ) {
+            return {
+              label: audioOnlyMode ? 'In Hall · Audio-Only Live' : 'In Hall · A/V Live',
+              tone: 'good' as const,
+              canRetry: false,
+            };
+          }
+          if (
+            mediaInfo?.status === 'reconnecting' ||
+            rtcState === 'disconnected' ||
+            rtcState === 'failed' ||
+            rtcState === 'closed'
+          ) {
+            return {
+              label: audioOnlyMode ? 'In Hall · Audio Retry' : 'In Hall · Reconnecting A/V',
+              tone: 'pending' as const,
+              canRetry: true,
+            };
+          }
+          return {
+            label: audioOnlyMode ? 'In Hall · Audio Sync' : 'In Hall · Connecting A/V',
+            tone: 'pending' as const,
+            canRetry: false,
+          };
         };
 
         return (
@@ -796,9 +985,12 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                         className="flex items-center justify-between gap-2 bg-[var(--bg-recessed)] border border-[var(--border-subtle)] rounded-lg p-2"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center text-[11px] font-semibold text-[var(--text-primary)] shrink-0">
-                            {guest.initials}
-                          </div>
+                          <ScholarAvatar
+                            src={guest.avatarUrl}
+                            initials={guest.initials}
+                            alt={guest.name}
+                            className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center text-[11px] font-semibold text-[var(--text-primary)] shrink-0"
+                          />
                           <span className="text-xs font-medium text-[var(--text-primary)] truncate">
                             {guest.name}
                           </span>
@@ -925,9 +1117,12 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                             <span className="w-6 text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
                               {String(seatNumber).padStart(2, '0')}
                             </span>
-                            <div className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center text-xs font-semibold text-[var(--text-primary)] shrink-0">
-                              {person.initials}
-                            </div>
+                            <ScholarAvatar
+                              src={person.avatarUrl}
+                              initials={person.initials}
+                              alt={person.name}
+                              className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center text-xs font-semibold text-[var(--text-primary)] shrink-0"
+                            />
                             <div className="min-w-0">
                               <div className="text-sm font-medium text-[var(--text-primary)] truncate">
                                 {person.name}
@@ -1102,6 +1297,61 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                                 <UserX className="w-3 h-3" />
                                 <span>Remove</span>
                               </button>
+
+                              {person.isCohost && (() => {
+                                const perms: AttendancePermissionSet = person.attendancePermissions ?? {
+                                  viewAttendance: false,
+                                  downloadReports: false,
+                                  manageAttendance: false,
+                                };
+                                return (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="w-full mt-1 pt-1.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-1 text-[10px]"
+                                  >
+                                    <span className="text-[var(--text-muted)] mr-1">
+                                      TA Register:
+                                    </span>
+                                    {(
+                                      [
+                                        { key: 'viewAttendance', label: 'View' },
+                                        { key: 'downloadReports', label: 'Export' },
+                                        { key: 'manageAttendance', label: 'Manage' },
+                                      ] as const
+                                    ).map((item) => {
+                                      const enabled = perms[item.key];
+                                      return (
+                                        <button
+                                          key={item.key}
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            playMechanicalClick(enabled ? 'off' : 'on');
+                                            const next: AttendancePermissionSet = {
+                                              ...perms,
+                                              [item.key]: !enabled,
+                                            };
+                                            if (
+                                              (next.downloadReports || next.manageAttendance) &&
+                                              !next.viewAttendance
+                                            ) {
+                                              next.viewAttendance = true;
+                                            }
+                                            onSetParticipantAttendancePermissions(person.id, next);
+                                          }}
+                                          className={`min-h-[24px] px-2 rounded-md border font-medium cursor-pointer transition-colors ${
+                                            enabled
+                                              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent)]/45'
+                                              : 'bg-[var(--bg-input)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                                          }`}
+                                        >
+                                          {item.label}: {enabled ? 'On' : 'Off'}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           );
                         })()}
@@ -1124,6 +1374,19 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
                             {conn.tone === 'down' && <WifiOff className="w-3 h-3" />}
                             {conn.tone === 'breakout' && <DoorOpen className="w-3 h-3" />}
                             <span>{conn.label}</span>
+                            {conn.canRetry && onRetryPeerMedia && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playMechanicalClick('on');
+                                  onRetryPeerMedia(person.id);
+                                }}
+                                className="ml-1 px-1.5 py-0.5 rounded bg-[var(--accent)] text-[var(--accent-contrast)] text-[10px] font-semibold cursor-pointer"
+                              >
+                                Retry
+                              </button>
+                            )}
                           </span>
 
                           <span
@@ -1389,6 +1652,30 @@ export const LectureDrawers: React.FC<LectureDrawersProps> = ({
             </button>
           </div>
         </div>
+      )}
+      {/* LECTURE ARCHIVE TAB */}
+      {openTab === 'archive' && (
+        <LectureArchivePanel
+          roomCode={roomCode}
+          isHost={isHost}
+          apiToken={apiToken}
+          refreshSignal={archiveRefreshSignal}
+          onOpenCloudSettings={onOpenCloudSettings}
+          onSelectExternalLink={onSelectLink}
+        />
+      )}
+
+      {/* ATTENDANCE REGISTER TAB */}
+      {openTab === 'attendance' && (
+        <AttendanceRegisterPanel
+          roomCode={roomCode}
+          hallTitle={hallTitle}
+          isHost={isHost}
+          isCohost={isCohost}
+          attendancePermissions={attendancePermissions}
+          apiToken={apiToken}
+          attendanceUpdatedTick={attendanceUpdatedTick}
+        />
       )}
     </aside>
   );

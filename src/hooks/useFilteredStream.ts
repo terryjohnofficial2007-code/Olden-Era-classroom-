@@ -1,25 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
 import { CameraFilterId } from '../types/classroom';
 
+interface UseFilteredStreamOptions {
+  liteMode?: boolean;
+  maxFps?: number;
+}
+
 interface UseFilteredStreamResult {
   processedStream: MediaStream | null;
   videoTrack: MediaStreamTrack | null;
+  isBypassed: boolean;
 }
 
 export function useFilteredStream(
   rawVideoStream: MediaStream | null,
   filter: CameraFilterId,
   enabled: boolean,
+  options: UseFilteredStreamOptions = {},
 ): UseFilteredStreamResult {
+  const { liteMode = false, maxFps = 24 } = options;
+  const shouldBypass = filter === 'natural' || liteMode;
+
   const [processedStream, setProcessedStream] = useState<MediaStream | null>(null);
   const [videoTrack, setVideoTrack] = useState<MediaStreamTrack | null>(null);
   const filterRef = useRef<CameraFilterId>(filter);
   filterRef.current = filter;
 
   useEffect(() => {
-    if (!enabled || !rawVideoStream || rawVideoStream.getVideoTracks().length === 0) {
+    if (!enabled || !rawVideoStream) {
       setProcessedStream(null);
       setVideoTrack(null);
+      return;
+    }
+
+    const rawVideoTracks = rawVideoStream.getVideoTracks().filter((t) => t.readyState === 'live');
+    if (rawVideoTracks.length === 0) {
+      setProcessedStream(null);
+      setVideoTrack(null);
+      return;
+    }
+
+    // Native pass-through when Original filter is chosen or Lite profile is active:
+    // preserves genuine 720p/1080p resolution with zero canvas CPU overhead
+    if (shouldBypass) {
+      const passStream = new MediaStream(rawVideoTracks);
+      setProcessedStream(passStream);
+      setVideoTrack(rawVideoTracks[0] ?? null);
       return;
     }
 
@@ -32,17 +58,23 @@ export function useFilteredStream(
     sourceVideo.autoplay = true;
     sourceVideo.srcObject = rawVideoStream;
 
+    const trackSettings = rawVideoTracks[0]?.getSettings();
+    const initialW = typeof trackSettings?.width === 'number' ? trackSettings.width : 1280;
+    const initialH = typeof trackSettings?.height === 'number' ? trackSettings.height : 720;
+
     const canvas = document.createElement('canvas');
-    canvas.width = 640;
-    canvas.height = 480;
+    canvas.width = initialW;
+    canvas.height = initialH;
     const ctx = canvas.getContext('2d', { alpha: false });
 
-    const outStream = canvas.captureStream(24);
+    const captureFps = Math.max(15, Math.min(30, maxFps));
+    const outStream = canvas.captureStream(captureFps);
     const outTrack = outStream.getVideoTracks()[0] ?? null;
 
     if (!ctx || !outTrack) {
-      setProcessedStream(rawVideoStream);
-      setVideoTrack(rawVideoStream.getVideoTracks()[0] ?? null);
+      const fallbackStream = new MediaStream(rawVideoTracks);
+      setProcessedStream(fallbackStream);
+      setVideoTrack(rawVideoTracks[0] ?? null);
       return;
     }
 
@@ -50,13 +82,16 @@ export function useFilteredStream(
     setVideoTrack(outTrack);
 
     let frameTick = 0;
+    let lastDrawMs = 0;
+    const minFrameGapMs = 1000 / captureFps;
 
-    const drawFrame = () => {
+    const drawFrame = (now = performance.now()) => {
       if (cancelled) return;
 
-      if (sourceVideo.readyState >= 2) {
-        const vw = sourceVideo.videoWidth || 640;
-        const vh = sourceVideo.videoHeight || 480;
+      if (sourceVideo.readyState >= 2 && now - lastDrawMs >= minFrameGapMs * 0.85) {
+        lastDrawMs = now;
+        const vw = sourceVideo.videoWidth || initialW;
+        const vh = sourceVideo.videoHeight || initialH;
         if (canvas.width !== vw || canvas.height !== vh) {
           canvas.width = vw;
           canvas.height = vh;
@@ -89,27 +124,23 @@ export function useFilteredStream(
         ctx.restore();
 
         if (activeFilter === 'super8') {
-          // Warm amber film wash
           ctx.fillStyle = 'rgba(212, 148, 58, 0.09)';
           ctx.fillRect(0, 0, w, h);
 
-          // Subtle film grain speckles (lightweight 24fps procedural)
           frameTick = (frameTick + 1) % 60;
           ctx.fillStyle = 'rgba(255, 244, 224, 0.14)';
-          for (let i = 0; i < 45; i++) {
-            const gx = ((i * 197 + frameTick * 89) % 997) / 997 * w;
-            const gy = ((i * 313 + frameTick * 53) % 991) / 991 * h;
+          for (let i = 0; i < 40; i++) {
+            const gx = (((i * 197 + frameTick * 89) % 997) / 997) * w;
+            const gy = (((i * 313 + frameTick * 53) % 991) / 991) * h;
             ctx.fillRect(gx, gy, 1.5, 1.5);
           }
 
-          // Warm edge vignette
           const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.28, w / 2, h / 2, w * 0.72);
           vig.addColorStop(0, 'rgba(0,0,0,0)');
           vig.addColorStop(1, 'rgba(18, 12, 6, 0.45)');
           ctx.fillStyle = vig;
           ctx.fillRect(0, 0, w, h);
         } else if (activeFilter === 'polaroid74') {
-          // Creamy 1974 shadow lift & warm edge vignette
           ctx.fillStyle = 'rgba(232, 174, 88, 0.08)';
           ctx.fillRect(0, 0, w, h);
           const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.34, w / 2, h / 2, w * 0.75);
@@ -118,7 +149,6 @@ export function useFilteredStream(
           ctx.fillStyle = vig;
           ctx.fillRect(0, 0, w, h);
         } else if (activeFilter === 'crt_noir') {
-          // Broadcast horizontal scanlines
           ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
           for (let y = 0; y < h; y += 4) {
             ctx.fillRect(0, y, w, 1.5);
@@ -129,7 +159,6 @@ export function useFilteredStream(
           ctx.fillStyle = vig;
           ctx.fillRect(0, 0, w, h);
         } else if (activeFilter === 'porcelain_glow') {
-          // Soft-focus diffusion pass for smooth skin texture + bright center studio glow
           ctx.save();
           ctx.globalAlpha = 0.28;
           ctx.filter = 'blur(3.5px) brightness(1.08)';
@@ -142,7 +171,6 @@ export function useFilteredStream(
           ctx.fillStyle = glow;
           ctx.fillRect(0, 0, w, h);
         } else if (activeFilter === 'rose_quartz') {
-          // Pearlescent soft blur + delicate rose-quartz warmth
           ctx.save();
           ctx.globalAlpha = 0.26;
           ctx.filter = 'blur(3px) brightness(1.07) saturate(1.12)';
@@ -155,7 +183,6 @@ export function useFilteredStream(
           ctx.fillStyle = rose;
           ctx.fillRect(0, 0, w, h);
         } else if (activeFilter === 'golden_hour') {
-          // Luminous sun-kissed softness + warm top-lit golden radiance
           ctx.save();
           ctx.globalAlpha = 0.22;
           ctx.filter = 'blur(3px) brightness(1.06) saturate(1.15)';
@@ -168,7 +195,6 @@ export function useFilteredStream(
           ctx.fillStyle = sun;
           ctx.fillRect(0, 0, w, h);
         } else if (activeFilter === 'velvet_bloom') {
-          // Airbrushed matte velvet diffusion + soft peach complexion wash
           ctx.save();
           ctx.globalAlpha = 0.31;
           ctx.filter = 'blur(4px) brightness(1.07)';
@@ -198,7 +224,7 @@ export function useFilteredStream(
       sourceVideo.srcObject = null;
       outStream.getTracks().forEach((t) => t.stop());
     };
-  }, [rawVideoStream, enabled]);
+  }, [rawVideoStream, enabled, shouldBypass, maxFps]);
 
-  return { processedStream, videoTrack };
+  return { processedStream, videoTrack, isBypassed: shouldBypass };
 }

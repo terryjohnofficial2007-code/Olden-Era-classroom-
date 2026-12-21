@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "ScholarProfile": {
+      "title": "ScholarProfile",
+      "description": "Classroom scholar profile and preferences owned by a verified user. Excludes PII and binary/base64 portrait blobs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning scholar (immutable)."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Scholar display name shown in Main Halls (1-60 chars)."
+        },
+        "affiliation": {
+          "type": "string",
+          "description": "Optional academic affiliation, institution, or discipline (0-80 chars)."
+        },
+        "rolePreference": {
+          "type": "string",
+          "enum": ["student", "professor", "both"],
+          "description": "Preferred classroom participation mode."
+        },
+        "videoQuality": {
+          "type": "string",
+          "enum": ["auto", "480p", "720p", "1080p"],
+          "description": "Preferred camera resolution preset."
+        },
+        "preferredTheme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Preferred UI appearance theme."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "affiliation",
+        "rolePreference",
+        "videoQuality",
+        "preferredTheme",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScholarPrivateAccount": {
+      "title": "ScholarPrivateAccount",
+      "description": "Owner-isolated PII account details stored separately from scholar profile metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user (immutable)."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when private account record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when private account record was last updated."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "SavedMainHall": {
+      "title": "SavedMainHall",
+      "description": "Bookmarked or recently visited Olden Era Main Hall owned by a scholar.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user (immutable)."
+        },
+        "roomCode": {
+          "type": "string",
+          "description": "Normalized Main Hall code matching document ID (3-24 lowercase alphanumeric/hyphen chars)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable hall or seminar title (1-80 chars)."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Educator or host name (0-60 chars)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["professor", "student"],
+          "description": "Last role used by the scholar inside this hall."
+        },
+        "lastVisitedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the most recent entry."
+        }
+      },
+      "required": ["uid", "roomCode", "title", "hostName", "role", "lastVisitedAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ScholarProfile" },
+      "description": "Owner-scoped scholar classroom profile and preferences (strictly verified owner read/write, no PII or base64 blobs)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/ScholarPrivateAccount" },
+      "description": "Owner-isolated private PII account document (docId restricted to 'account')."
+    },
+    "/users/{userId}/savedHalls/{hallId}": {
+      "schema": { "$ref": "#/entities/SavedMainHall" },
+      "description": "Owner-scoped saved/recent Main Hall entries keyed by roomCode."
+    }
+  }
+}

@@ -162,3 +162,18 @@ export async function decryptFromPeer<T>(
   return decryptJson<T>(sharedKey, envelope);
 }
 
+export async function encryptForSelf(
+  localPrivateKey: CryptoKey,
+  localPublicKeyJwk: JsonWebKey,
+  payload: unknown,
+): Promise<EncryptedEnvelope> {
+  return encryptForPeer(localPrivateKey, localPublicKeyJwk, payload);
+}
+
+export async function decryptForSelf<T>(
+  localPrivateKey: CryptoKey,
+  localPublicKeyJwk: JsonWebKey,
+  envelope: EncryptedEnvelope,
+): Promise<T> {
+  return decryptFromPeer<T>(localPrivateKey, localPublicKeyJwk, envelope);
+}

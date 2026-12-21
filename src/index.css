@@ -2,6 +2,7 @@
 
 @theme {
   --font-display: "Fraunces", Georgia, serif;
+  --font-quote: "Cormorant Garamond", "Palatino Linotype", Georgia, serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
@@ -58,6 +59,14 @@
   --academy-burgundy-text: #eab2b9;
   --academy-border: rgba(217, 167, 74, 0.2);
   --academy-border-subtle: rgba(246, 239, 224, 0.1);
+
+  /* Tactile 3D button surface tokens (dark mode) */
+  --btn-surface-highlight: rgba(255, 255, 255, 0.11);
+  --btn-surface-highlight-hover: rgba(255, 255, 255, 0.16);
+  --btn-surface-edge: rgba(0, 0, 0, 0.42);
+  --btn-surface-ambient: rgba(0, 0, 0, 0.30);
+  --btn-surface-drop: rgba(0, 0, 0, 0.38);
+  --btn-surface-press: rgba(0, 0, 0, 0.46);
 }
 
 :root[data-theme="light"] {
@@ -111,7 +120,107 @@
   --academy-burgundy-text: #6d1d29;
   --academy-border: rgba(109, 29, 41, 0.2);
   --academy-border-subtle: rgba(36, 23, 17, 0.12);
+
+  /* Tactile 3D button surface tokens (light parchment mode) */
+  --btn-surface-highlight: rgba(255, 255, 255, 0.86);
+  --btn-surface-highlight-hover: rgba(255, 255, 255, 0.96);
+  --btn-surface-edge: rgba(36, 23, 17, 0.14);
+  --btn-surface-ambient: rgba(36, 23, 17, 0.10);
+  --btn-surface-drop: rgba(36, 23, 17, 0.15);
+  --btn-surface-press: rgba(36, 23, 17, 0.22);
 }
+
+/* Inverted theme scope for the Ask Velvet panel */
+[data-velvet-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #131417;
+  --bg-header: #181a1f;
+  --bg-surface: #1b1d22;
+  --bg-recessed: #16181c;
+  --bg-input: #131417;
+  --bg-elevated: #23262d;
+  --bg-elevated-hover: #2c303a;
+  --text-primary: #f3f4f6;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+  --accent: #e09f3e;
+  --accent-hover: #eab354;
+  --accent-contrast: #131417;
+  --accent-text: #e5a94e;
+  --accent-soft: rgba(224, 159, 62, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-hover: rgba(255, 255, 255, 0.25);
+  --academy-surface: #221712;
+  --academy-ink: #f6efe0;
+  --academy-ink-muted: #cbbba3;
+  --academy-gold: #d9a74a;
+  --academy-border: rgba(217, 167, 74, 0.24);
+  --velvet-header-hover: rgba(255, 255, 255, 0.1);
+  --velvet-code-bg: rgba(0, 0, 0, 0.28);
+  --scroll-thumb: rgba(255, 255, 255, 0.18);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.3);
+}
+
+[data-velvet-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f5f5f3;
+  --bg-header: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-recessed: #f0f1f4;
+  --bg-input: #f8f9fa;
+  --bg-elevated: #eceef2;
+  --bg-elevated-hover: #dde0e7;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --accent: #e09f3e;
+  --accent-hover: #d18f2d;
+  --accent-contrast: #131417;
+  --accent-text: #9a5b08;
+  --accent-soft: rgba(224, 159, 62, 0.16);
+  --border-subtle: rgba(17, 24, 39, 0.1);
+  --border-strong: rgba(17, 24, 39, 0.16);
+  --border-hover: rgba(17, 24, 39, 0.28);
+  --academy-surface: #f3ead6;
+  --academy-ink: #241711;
+  --academy-ink-muted: #5c4639;
+  --academy-gold: #b47c22;
+  --academy-border: rgba(109, 29, 41, 0.2);
+  --velvet-header-hover: rgba(36, 23, 17, 0.08);
+  --velvet-code-bg: rgba(17, 24, 39, 0.08);
+  --scroll-thumb: rgba(17, 24, 39, 0.18);
+  --scroll-thumb-hover: rgba(17, 24, 39, 0.32);
+}
+
+@keyframes velvetDotPulse {
+  0%, 80%, 100% {
+    opacity: 0.28;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2.5px);
+  }
+}
+
+.velvet-dot {
+  animation: velvetDotPulse 1.15s ease-in-out infinite;
+}
+.velvet-dot-2 {
+  animation-delay: 0.16s;
+}
+.velvet-dot-3 {
+  animation-delay: 0.32s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .velvet-dot {
+    animation: none;
+    opacity: 0.75;
+  }
+}
+
 
 @layer base {
   html,
@@ -119,11 +228,30 @@
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);
     color: var(--text-primary);
+    overflow-x: hidden;
+  }
+
+  :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+.safe-pb {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.h-dvh-fallback {
+  height: 100vh;
+  height: 100dvh;
 }
 
 /* Clean matte surface */
@@ -156,6 +284,15 @@
   .animate-academy-rise {
     animation: none;
   }
+}
+
+:root[data-performance="lite"] .academy-film-grain {
+  display: none;
+}
+
+:root[data-performance="lite"] .animate-academy-rise,
+:root[data-performance="lite"] .animate-reaction-float {
+  animation: none !important;
 }
 
 /* Natural slate blackboard surface */
@@ -207,3 +344,231 @@
     animation-duration: 0.2s;
   }
 }
+
+/* ============================================================================
+   Olden Era Tactile 3D Button System
+   Unified raised-key depth, subtle edge shading, and realistic pressed states
+   across all desktop, tablet, and mobile button tiers without altering layout.
+   ============================================================================ */
+
+/* Base treatment for all surface / bordered UI buttons and CTA button links */
+:is(
+  button[class^="bg-"],
+  button[class*=" bg-"],
+  button[class~="border"],
+  button[class~="border-2"],
+  a[class*="rounded-"][class^="bg-"],
+  a[class*="rounded-"][class*=" bg-"],
+  a[class*="rounded-"][class~="border"]
+) {
+  --btn-top-glow: var(--btn-surface-highlight);
+  --btn-top-glow-hover: var(--btn-surface-highlight-hover);
+  --btn-bottom-lip: var(--btn-surface-edge);
+  --btn-drop-shadow:
+    0 1px 2px var(--btn-surface-ambient),
+    0 2px 5px -1px var(--btn-surface-drop);
+  --btn-drop-shadow-hover:
+    0 2px 4px var(--btn-surface-ambient),
+    0 4px 9px -2px var(--btn-surface-drop);
+  --btn-press-shadow:
+    inset 0 2px 4px var(--btn-surface-press),
+    inset 0 1px 0 rgba(0, 0, 0, 0.12),
+    0 0 0 1px rgba(0, 0, 0, 0.04);
+
+  -webkit-tap-highlight-color: transparent;
+  transform: translateY(0);
+  box-shadow:
+    inset 0 1px 0 var(--btn-top-glow),
+    inset 0 -1.5px 0 var(--btn-bottom-lip),
+    var(--btn-drop-shadow);
+  transition-property: transform, box-shadow, background-color, border-color, color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:is(
+  button[class^="bg-"],
+  button[class*=" bg-"],
+  button[class~="border"],
+  button[class~="border-2"],
+  button[class*="rounded-"][class*="hover:bg-"],
+  a[class*="rounded-"][class^="bg-"],
+  a[class*="rounded-"][class*=" bg-"],
+  a[class*="rounded-"][class~="border"]
+):not(.touch-none) {
+  touch-action: manipulation;
+}
+
+/* Tier 1: Primary Antique Brass / Warm Gold Action Keys */
+:is(
+  button[class^="bg-[var(--academy-gold)]"],
+  button[class*=" bg-[var(--academy-gold)]"],
+  button[class^="bg-[var(--accent)]"],
+  button[class*=" bg-[var(--accent)]"],
+  button[class^="bg-[#e09f3e]"],
+  button[class*=" bg-[#e09f3e]"],
+  a[class*="rounded-"][class^="bg-[var(--academy-gold)]"],
+  a[class*="rounded-"][class*=" bg-[var(--academy-gold)]"],
+  a[class*="rounded-"][class^="bg-[var(--accent)]"],
+  a[class*="rounded-"][class*=" bg-[var(--accent)]"]
+) {
+  --btn-top-glow: rgba(255, 251, 240, 0.44);
+  --btn-top-glow-hover: rgba(255, 253, 246, 0.58);
+  --btn-bottom-lip: rgba(68, 40, 4, 0.30);
+  --btn-drop-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.24),
+    0 3px 7px -2px rgba(0, 0, 0, 0.32);
+  --btn-drop-shadow-hover:
+    0 2px 4px rgba(0, 0, 0, 0.26),
+    0 5px 11px -3px rgba(0, 0, 0, 0.36);
+  --btn-press-shadow:
+    inset 0 2px 4px rgba(56, 32, 4, 0.38),
+    inset 0 1px 0 rgba(56, 32, 4, 0.18),
+    0 1px 1px rgba(0, 0, 0, 0.12);
+}
+
+/* Tier 2: Rich Oxblood Burgundy, Mahogany & Danger Solid Keys */
+:is(
+  button[class^="bg-[var(--academy-burgundy)]"],
+  button[class*=" bg-[var(--academy-burgundy)]"],
+  button[class^="bg-[var(--danger)]"],
+  button[class*=" bg-[var(--danger)]"],
+  button[class^="bg-[#dc2626]"],
+  button[class*=" bg-[#dc2626]"],
+  button[class^="bg-[#b91c1c]"],
+  button[class*=" bg-[#b91c1c]"],
+  button[class^="bg-[#4d2817]"],
+  button[class*=" bg-[#4d2817]"],
+  button[class^="bg-black/75"],
+  button[class*=" bg-black/75"],
+  a[class*="rounded-"][class^="bg-[var(--academy-burgundy)]"],
+  a[class*="rounded-"][class*=" bg-[var(--academy-burgundy)]"]
+) {
+  --btn-top-glow: rgba(255, 244, 232, 0.24);
+  --btn-top-glow-hover: rgba(255, 248, 240, 0.32);
+  --btn-bottom-lip: rgba(0, 0, 0, 0.40);
+  --btn-drop-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 3px 7px -2px rgba(0, 0, 0, 0.36);
+  --btn-drop-shadow-hover:
+    0 2px 4px rgba(0, 0, 0, 0.30),
+    0 5px 11px -3px rgba(0, 0, 0, 0.40);
+  --btn-press-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(0, 0, 0, 0.24),
+    0 1px 1px rgba(0, 0, 0, 0.14);
+}
+
+/* Preserve deeper ambient lift on floating overlay buttons (e.g. Ask Velvet, HUD controls) */
+:is(button.shadow-lg, button.shadow-xl, button.shadow-2xl) {
+  --btn-drop-shadow:
+    0 4px 10px -2px rgba(0, 0, 0, 0.32),
+    0 10px 22px -6px rgba(0, 0, 0, 0.38);
+  --btn-drop-shadow-hover:
+    0 6px 14px -2px rgba(0, 0, 0, 0.36),
+    0 14px 26px -6px rgba(0, 0, 0, 0.44);
+}
+
+/* Fine-pointer hover lift, isolated from touch devices so taps never stick in hover state */
+@media (hover: hover) and (pointer: fine) {
+  :is(
+    button[class^="bg-"],
+    button[class*=" bg-"],
+    button[class~="border"],
+    button[class~="border-2"],
+    a[class*="rounded-"][class^="bg-"],
+    a[class*="rounded-"][class*=" bg-"],
+    a[class*="rounded-"][class~="border"]
+  ):not(:disabled):not([aria-disabled="true"]):not(.cursor-grabbing):hover {
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 var(--btn-top-glow-hover),
+      inset 0 -1.5px 0 var(--btn-bottom-lip),
+      var(--btn-drop-shadow-hover);
+  }
+}
+
+/* Physical press depression for surface & bordered buttons across mouse, pen, and touch */
+:is(
+  button[class^="bg-"],
+  button[class*=" bg-"],
+  button[class~="border"],
+  button[class~="border-2"],
+  a[class*="rounded-"][class^="bg-"],
+  a[class*="rounded-"][class*=" bg-"],
+  a[class*="rounded-"][class~="border"]
+):not(:disabled):not([aria-disabled="true"]):not(.cursor-grabbing):active {
+  transform: translateY(1px);
+  box-shadow: var(--btn-press-shadow);
+  transition-duration: 75ms;
+}
+
+/* Quiet ghost icon buttons (e.g. modal close X, header icon actions) keep clean rest state with tactile tap */
+button[class*="rounded-"][class*="hover:bg-"]:not([class^="bg-"]):not([class*=" bg-"]):not([class~="border"]):not([class~="border-2"]) {
+  -webkit-tap-highlight-color: transparent;
+  transform: translateY(0);
+  transition-property: transform, box-shadow, background-color, color, opacity;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+button[class*="rounded-"][class*="hover:bg-"]:not([class^="bg-"]):not([class*=" bg-"]):not([class~="border"]):not([class~="border-2"]):not(:disabled):active {
+  transform: translateY(1px);
+  box-shadow: inset 0 1.5px 3px var(--btn-surface-press);
+  transition-duration: 75ms;
+}
+
+/* Disabled buttons remain seated and non-interactive */
+:is(
+  button[class^="bg-"],
+  button[class*=" bg-"],
+  button[class~="border"],
+  button[class~="border-2"]
+):is(:disabled, [aria-disabled="true"]) {
+  transform: translateY(0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Low-end device Lite Profile & Reduced Motion safeguards */
+:root[data-performance="lite"]
+  :is(
+    button[class^="bg-"],
+    button[class*=" bg-"],
+    button[class~="border"],
+    button[class~="border-2"],
+    a[class*="rounded-"][class^="bg-"],
+    a[class*="rounded-"][class*=" bg-"],
+    a[class*="rounded-"][class~="border"]
+  ) {
+  transition-duration: 90ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    button[class^="bg-"],
+    button[class*=" bg-"],
+    button[class~="border"],
+    button[class~="border-2"],
+    button[class*="rounded-"][class*="hover:bg-"],
+    a[class*="rounded-"][class^="bg-"],
+    a[class*="rounded-"][class*=" bg-"],
+    a[class*="rounded-"][class~="border"]
+  ) {
+    transition-duration: 0ms;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :is(
+      button[class^="bg-"],
+      button[class*=" bg-"],
+      button[class~="border"],
+      button[class~="border-2"],
+      a[class*="rounded-"][class^="bg-"],
+      a[class*="rounded-"][class*=" bg-"],
+      a[class*="rounded-"][class~="border"]
+    ):hover {
+      transform: translateY(0);
+    }
+  }
+}
+

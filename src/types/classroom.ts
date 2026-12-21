@@ -12,15 +12,219 @@ export type ClassroomRole = 'professor' | 'student';
 
 export type StageViewMode = 'spotlight' | 'gallery' | 'chalkboard';
 
-export type DrawerTab = 'none' | 'chat' | 'people' | 'breakouts' | 'security';
+export type DrawerTab =
+  | 'none'
+  | 'chat'
+  | 'people'
+  | 'breakouts'
+  | 'archive'
+  | 'attendance'
+  | 'security';
+
+export type VideoQualityPreset = 'auto' | '480p' | '720p' | '1080p';
+
+export type ResolvedVideoQuality = '480p' | '720p' | '1080p';
+
+export type PerformanceProfilePreference = 'auto' | 'full' | 'balanced' | 'lite';
+
+export type EffectivePerformanceProfile = 'full' | 'balanced' | 'lite';
+
+export interface AudioProcessingPreferences {
+  inputDeviceId: string;
+  outputDeviceId: string;
+  echoCancellation: boolean;
+  noiseSuppression: boolean;
+  autoGainControl: boolean;
+  naturalVoiceMode: boolean;
+}
+
+export interface AudioTrackDiagnostics {
+  hasLiveTrack: boolean;
+  deviceLabel: string;
+  echoCancellation: boolean | null;
+  noiseSuppression: boolean | null;
+  autoGainControl: boolean | null;
+  sampleRate: number | null;
+  channelCount: number | null;
+}
+
+export interface VideoQualityDiagnostics {
+  requestedPreset: VideoQualityPreset;
+  effectivePreset: ResolvedVideoQuality;
+  capturedWidth: number | null;
+  capturedHeight: number | null;
+  capturedFps: number | null;
+  negotiatedWidth: number | null;
+  negotiatedHeight: number | null;
+  negotiatedFps: number | null;
+  outboundBitrateKbps: number | null;
+  activeCodec: string | null;
+  cappedByHardware: boolean;
+  cappedByNetwork: boolean;
+  cappedByProfile: boolean;
+  statusNote: string | null;
+}
+
+export interface NetworkTelemetrySnapshot {
+  online: boolean;
+  rttMs: number | null;
+  packetLossPct: number | null;
+  downlinkMbps: number | null;
+  effectiveType: string | null;
+  health: 'good' | 'fair' | 'poor' | 'offline';
+}
+
+export type CaptionFontSize = 'sm' | 'md' | 'lg' | 'xl';
+export type CaptionBackgroundStyle = 'dark' | 'contrast' | 'parchment';
+export type CaptionPosition = 'bottom' | 'top';
+
+export interface CaptionSettings {
+  enabled: boolean;
+  language: string;
+  fontSize: CaptionFontSize;
+  background: CaptionBackgroundStyle;
+  position: CaptionPosition;
+}
+
+export interface DecryptedCaptionPayload {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  isFinal: boolean;
+  language: string;
+  timestamp: number;
+}
+
+export interface CaptionEntry extends DecryptedCaptionPayload {
+  scopeId: string;
+}
+
+export interface EchoFeedbackWarning {
+  id: string;
+  kind: 'same-room' | 'acoustic-loop' | 'duplicate-track';
+  title: string;
+  message: string;
+  suggestion: string;
+}
+
+export type AssistantActiveSurface =
+  | 'default'
+  | 'waiting_room'
+  | 'media_audio'
+  | 'media_video'
+  | 'media_performance'
+  | 'captions'
+  | 'blackboard'
+  | 'recording_setup'
+  | 'recording_stop'
+  | 'recording_processing'
+  | 'recording_ready'
+  | 'cloud_storage'
+  | 'attendance'
+  | 'archive'
+  | 'people'
+  | 'chat'
+  | 'breakouts'
+  | 'security'
+  | 'share'
+  | 'teacher_prep'
+  | 'filters';
+
+export interface AssistantScreenContext {
+  view: 'security' | 'welcome' | 'lobby' | 'attendance_form' | 'classroom';
+  activeSurface?: AssistantActiveSurface;
+  role: ClassroomRole | 'both';
+  isHost: boolean;
+  isCohost: boolean;
+  isPracticeMode: boolean;
+  hallTitle?: string;
+  stageMode?: StageViewMode;
+  micOn?: boolean;
+  camOn?: boolean;
+  screenSharing?: boolean;
+  hasScreenAudio?: boolean;
+  screenAudioMuted?: boolean;
+  recordingStatus?: 'idle' | RecordingLifecycleStatus;
+  recordingSupported?: boolean;
+  waitingRoomEnabled?: boolean;
+  roomLocked?: boolean;
+  studentChatEnabled?: boolean;
+  blackboardRestricted?: boolean;
+  canUseBlackboard?: boolean;
+  canViewAttendance?: boolean;
+  canDownloadAttendance?: boolean;
+  canManageAttendance?: boolean;
+  captionsEnabled?: boolean;
+  speechSupported?: boolean;
+  pipSupported?: boolean;
+  pipActive?: boolean;
+  browserFullscreenSupported?: boolean;
+  isFocusFullscreen?: boolean;
+  barsVisibility?: 'all' | 'hide-upper' | 'hide-lower' | 'hide-both';
+  audioOnlyMode?: boolean;
+  performanceProfile?: EffectivePerformanceProfile;
+  videoQuality?: VideoQualityPreset;
+  participantCount?: number;
+  maxCapacity?: number;
+  echoWarningActive?: boolean;
+  speakerMuted?: boolean;
+  spotlightIsScreenShare?: boolean;
+  deviceClass?: 'mobile' | 'tablet' | 'desktop';
+  themeMode?: 'light' | 'dark';
+  hasCustomAvatar?: boolean;
+  firebaseSignedIn?: boolean;
+  savedHallsCount?: number;
+  pwaInstalled?: boolean;
+  isOnline?: boolean;
+  liveControls?: string[];
+}
+
+export interface AttendancePermissionSet {
+  viewAttendance: boolean;
+  downloadReports: boolean;
+  manageAttendance: boolean;
+}
+
+export type PresenceState = 'connected' | 'reconnecting';
+
+export type MediaLinkStatus =
+  | 'idle'
+  | 'negotiating'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'failed'
+  | 'standby'
+  | 'breakout';
+
+export type PeerInstabilityReason =
+  | 'ice-disconnected'
+  | 'ice-failed'
+  | 'socket-reconnecting'
+  | 'network-degraded';
+
+export interface PeerMediaLinkInfo {
+  status: MediaLinkStatus;
+  rtcState: RTCPeerConnectionState | 'idle';
+  iceState: RTCIceConnectionState | 'idle';
+  hasAudio: boolean;
+  hasVideo: boolean;
+  retryCount: number;
+  isUnstable?: boolean;
+  instabilityReason?: PeerInstabilityReason | null;
+  lastUpdatedAt: number;
+}
 
 export interface Participant {
   id: string;
   name: string;
   initials: string;
+  avatarUrl?: string | null;
   isHost: boolean;
   isCohost?: boolean;
   canUseBlackboard?: boolean;
+  attendancePermissions?: AttendancePermissionSet;
   micOn: boolean;
   camOn: boolean;
   screenSharing: boolean;
@@ -29,6 +233,9 @@ export interface Participant {
   filter: CameraFilterId;
   publicKeyJwk: JsonWebKey | null;
   joinedAt: number;
+  presenceState?: PresenceState;
+  lastSeenAt?: number;
+  sessionEpoch?: number;
 }
 
 export interface BreakoutRoom {
@@ -41,6 +248,7 @@ export interface WaitingGuest {
   id: string;
   name: string;
   initials: string;
+  avatarUrl?: string | null;
   micOn: boolean;
   camOn: boolean;
   filter: CameraFilterId;
@@ -74,12 +282,20 @@ export interface ChalkPage {
   strokes: ChalkStroke[];
 }
 
+export type ChatDeliveryStatus = 'sent' | 'pending' | 'failed';
+
 export interface DecryptedChatPayload {
   id: string;
   senderId: string;
   senderName: string;
   text: string;
   timestamp: number;
+}
+
+export interface ChatMessage extends DecryptedChatPayload {
+  scopeId: string;
+  deliveryStatus?: ChatDeliveryStatus;
+  hydratedFromSessionCache?: boolean;
 }
 
 export interface DecryptedDirectMessagePayload {
@@ -93,6 +309,7 @@ export interface DecryptedDirectMessagePayload {
 
 export interface DirectMessage extends DecryptedDirectMessagePayload {
   partnerId: string;
+  deliveryStatus?: ChatDeliveryStatus;
 }
 
 export interface DecryptedReactionPayload {
@@ -127,6 +344,7 @@ export interface EntranceNotice {
   participantId: string;
   name: string;
   initials: string;
+  avatarUrl?: string | null;
   kind: 'joined' | 'returned';
   timestamp: number;
 }
@@ -166,7 +384,7 @@ export const CAMERA_FILTERS: {
     id: 'natural',
     label: 'Original',
     year: 'Standard',
-    description: 'No filter applied',
+    description: 'Native resolution, zero processing overhead',
     category: 'classic',
   },
   {
@@ -229,10 +447,13 @@ export type ClientWsMessage =
       micOn: boolean;
       camOn: boolean;
       filter: CameraFilterId;
+      avatarUrl?: string | null;
       publicKeyJwk: JsonWebKey;
       verificationToken: string;
       role?: ClassroomRole;
       clientSessionId?: string;
+      seatToken?: string;
+      instanceId?: string;
       title?: string;
       isPublic?: boolean;
       hostAffiliation?: string;
@@ -246,6 +467,7 @@ export type ClientWsMessage =
       camOn: boolean;
       screenSharing: boolean;
       filter: CameraFilterId;
+      avatarUrl?: string | null;
     }
   | {
       type: 'hand:toggle';
@@ -254,8 +476,11 @@ export type ClientWsMessage =
   | {
       type: 'webrtc:signal';
       targetId: string;
-      signalType: 'offer' | 'answer' | 'ice';
+      signalType: 'offer' | 'answer' | 'ice' | 'renegotiate-request';
       payload: unknown;
+    }
+  | {
+      type: 'e2ee:request-key';
     }
   | {
       type: 'e2ee:wrap-key';
@@ -280,6 +505,11 @@ export type ClientWsMessage =
     }
   | {
       type: 'reaction:send';
+      scopeId: string;
+      envelope: EncryptedEnvelope;
+    }
+  | {
+      type: 'caption:send';
       scopeId: string;
       envelope: EncryptedEnvelope;
     }
@@ -357,6 +587,17 @@ export type ClientWsMessage =
       canDraw: boolean;
     }
   | {
+      type: 'host:set-attendance-permissions';
+      participantId: string;
+      permissions: AttendancePermissionSet;
+    }
+  | {
+      type: 'host:recording-state';
+      state: 'recording' | 'paused' | 'stopped';
+      startedAt?: number;
+      durationSec?: number;
+    }
+  | {
       type: 'host:end-session';
     }
   | {
@@ -368,10 +609,16 @@ export type ServerWsMessage =
   | {
       type: 'room:joined';
       selfId: string;
+      apiToken: string;
+      seatToken?: string;
       roomCode: string;
       hallTitle: string;
       isPublic: boolean;
       maxCapacity: number;
+      sameNetworkCount?: number;
+      recordingState?: 'idle' | 'recording' | 'paused';
+      recordingStartedAt?: number | null;
+      recordingDurationSec?: number;
       participants: Participant[];
       breakoutRooms: BreakoutRoom[];
       pinnedParticipantId: string | null;
@@ -384,10 +631,34 @@ export type ServerWsMessage =
       chatHistory: { senderId: string; envelope: EncryptedEnvelope }[];
     }
   | {
+      type: 'room:api-token';
+      apiToken: string;
+      seatToken?: string;
+    }
+  | {
+      type: 'recording:status';
+      state: 'idle' | 'recording' | 'paused';
+      lecturerName: string;
+      startedAt: number | null;
+      durationSec: number;
+      notice?: string;
+    }
+  | {
+      type: 'attendance:updated';
+      roomCode: string;
+      sessionId: string;
+      submissionCount: number;
+    }
+  | {
+      type: 'room:same-network';
+      sameNetworkCount: number;
+    }
+  | {
       type: 'room:waiting';
       roomCode: string;
       guestId: string;
       name: string;
+      waitingForHost?: boolean;
     }
   | {
       type: 'room:declined';
@@ -402,13 +673,30 @@ export type ServerWsMessage =
       message: string;
     }
   | {
+      type: 'room:superseded';
+      message: string;
+    }
+  | {
+      type: 'room:state-sync';
+      participants: Participant[];
+      breakoutRooms: BreakoutRoom[];
+      pinnedParticipantId: string | null;
+      waitingRoomEnabled: boolean;
+      waitingGuests: WaitingGuest[];
+      roomLocked: boolean;
+      studentChatEnabled: boolean;
+      blackboardRestricted: boolean;
+    }
+  | {
       type: 'room:error';
       code:
         | 'ROOM_FULL'
         | 'ROOM_LOCKED'
+        | 'ROOM_NOT_FOUND'
         | 'HOST_EXISTS'
         | 'REMOVED'
         | 'INVALID_INPUT'
+        | 'SESSION_SUPERSEDED'
         | 'UNAUTHORIZED';
       message: string;
     }
@@ -429,7 +717,7 @@ export type ServerWsMessage =
   | {
       type: 'webrtc:signal';
       fromId: string;
-      signalType: 'offer' | 'answer' | 'ice';
+      signalType: 'offer' | 'answer' | 'ice' | 'renegotiate-request';
       payload: unknown;
     }
   | {
@@ -464,6 +752,12 @@ export type ServerWsMessage =
     }
   | {
       type: 'reaction:event';
+      scopeId: string;
+      senderId: string;
+      envelope: EncryptedEnvelope;
+    }
+  | {
+      type: 'caption:event';
       scopeId: string;
       senderId: string;
       envelope: EncryptedEnvelope;
@@ -517,3 +811,127 @@ export type ServerWsMessage =
   | {
       type: 'pong';
     };
+
+export type RecordingLifecycleStatus =
+  | 'recording'
+  | 'paused'
+  | 'uploading'
+  | 'processing'
+  | 'ready'
+  | 'failed';
+
+export type StorageDestinationId =
+  | 'server'
+  | 'device'
+  | 'google_drive'
+  | 'onedrive'
+  | 'dropbox';
+
+export interface RecordingCaptureSummary {
+  teacherAudio: boolean;
+  teacherVideo: boolean;
+  screenShare: boolean;
+  classroomAudio: boolean;
+  blackboardIncluded: boolean;
+  note: string;
+}
+
+export interface CloudStorageFileRef {
+  provider: 'google_drive' | 'onedrive' | 'dropbox';
+  fileId: string;
+  fileName: string;
+  webUrl: string;
+  folderName: string;
+  uploadedAt: number;
+  verified: boolean;
+}
+
+export interface LectureRecordingRecord {
+  id: string;
+  roomCode: string;
+  hallTitle: string;
+  title: string;
+  description: string;
+  lecturerName: string;
+  createdAt: number;
+  updatedAt: number;
+  durationSec: number;
+  status: RecordingLifecycleStatus;
+  errorMessage: string | null;
+  captureSummary: RecordingCaptureSummary;
+  mimeType: string;
+  ext: 'mp4' | 'webm';
+  downloadFilename: string;
+  fileSizeBytes: number;
+  totalChunks: number | null;
+  receivedChunks: number[];
+  storageDestination: StorageDestinationId;
+  cloudFile: CloudStorageFileRef | null;
+  published: boolean;
+  allowStudentDownload: boolean;
+  hasCaptions: boolean;
+  retentionExpiresAt: number | null;
+}
+
+export type AttendanceEntryStatus =
+  | 'student_submitted'
+  | 'teacher_verified'
+  | 'manually_added';
+
+export interface AttendanceEntryRecord {
+  id: string;
+  fullName: string;
+  registrationNumber: string;
+  email: string;
+  submittedAt: number;
+  status: AttendanceEntryStatus;
+  recordedBy: string;
+  updatedAt: number;
+}
+
+export interface AttendanceAuditEntry {
+  id: string;
+  timestamp: number;
+  actorName: string;
+  actorRole: 'professor' | 'ta' | 'student';
+  action: string;
+  details: string;
+}
+
+export interface AttendanceRosterItem {
+  registrationNumber: string;
+  fullName?: string;
+}
+
+export interface AttendanceSessionRecord {
+  id: string;
+  roomCode: string;
+  classroomName: string;
+  title: string;
+  lecturerName: string;
+  createdAt: number;
+  closingTime: number | null;
+  status: 'open' | 'closed';
+  roster: AttendanceRosterItem[];
+  submissions: AttendanceEntryRecord[];
+  auditTrail: AttendanceAuditEntry[];
+}
+
+export interface CloudProviderAvailability {
+  google_drive: {
+    supported: boolean;
+    mode: 'firebase_google_oauth';
+    folderName: string;
+    note: string;
+  };
+  onedrive: {
+    supported: boolean;
+    configured: boolean;
+    note: string;
+  };
+  dropbox: {
+    supported: boolean;
+    configured: boolean;
+    note: string;
+  };
+}
